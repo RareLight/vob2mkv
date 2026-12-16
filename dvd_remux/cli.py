@@ -17,7 +17,7 @@ from .verification import inventory, verify
 from .discovery import Collection, discover, digest
 from .fixity import check_manifest, write_manifest
 from .diagnostics import decode, describe_errors
-from .indexes import audit, organize
+from .indexes import audit, offer_shared, organize
 from .remux import destination, jobs_for, preflight, remux, staging
 from .summary import console_messages, decode_totals, organization, remux_summary
 
@@ -157,6 +157,7 @@ def run(argv):
         sources = list(original.files)
         result = audit(root, original.files)
         original.check()
+        offer_shared(result, args.dry_run)
         print(f"Index audit: {result.status}")
         notes = list(result.warnings)
         planned = {}
@@ -184,7 +185,11 @@ def run(argv):
         for tool in ("ffmpeg", "ffprobe"):
             if not shutil.which(tool):
                 raise RecoveryError(f"Missing executable: {tool}")
-        paths = discover(root, args.include_menus, notes, planned, current.files)
+        # Reconstructed copies of the same menu are archival duplicates.
+        extra = {root/home/"VIDEO_TS.VOB" for r in result.managers
+                 for home in r.get("inferred_destinations", [])[1:]}
+        paths = discover(root, args.include_menus, notes, planned,
+                         (p for p in current.files if p not in extra))
         selected = set(paths)
         if corrected:
             selected = {original.root / result.plan[p.relative_to(root)][0] for p in paths}

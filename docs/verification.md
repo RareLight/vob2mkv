@@ -176,6 +176,11 @@ title evidence, candidate folders, menu checks and planned index rebuilds
 where applicable. Review `ambiguous`, `unassigned`, `incomplete` and
 `conflict` entries independently of copy verification. The
 [manager audit](recovery.md#disc-manager-files) describes the decisions.
+For a [shared manager](recovery.md#shared-managers), `shared_candidates`
+lists the qualifying folders. After approval, `status` is `shared` and
+`inferred_destinations` lists the reconstructed folders. The terminal
+summary labels this inference. Each copy has its own target and hash in
+`organization.files`, while the original counts once in `covered_files`.
 
 `index_audit.title_placement` records the original index, initial
 `proposed` prefix, title-set size in sectors and program-chain check.

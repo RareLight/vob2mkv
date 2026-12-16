@@ -43,7 +43,7 @@ outside the measured process.
 For a narrower check, select a test module.
 
 ```sh
-python3 -m unittest tests.test_indexes tests.test_managers tests.test_placement
+python3 -m unittest tests.test_indexes tests.test_managers tests.test_placement tests.test_shared
 python3 -m unittest tests.test_recovery
 python3 -m unittest tests.test_folders
 python3 -m unittest tests.test_playback
@@ -61,7 +61,7 @@ the `setts` bitstream filter and `freezeframes` video filter.
 | Stage | Modules | Responsibility |
 | --- | --- | --- |
 | Invocation | [cli](../dvd_remux/cli.py), [summary](../dvd_remux/summary.py) | Parse arguments, coordinate execution, print findings and optionally write JSON. |
-| File selection | [discovery](../dvd_remux/discovery.py), [indexes](../dvd_remux/indexes.py), [managers](../dvd_remux/managers.py), [placement](../dvd_remux/placement.py) | Traverse folders, identify duplicates, match navigation and manager evidence, and verify approved copies. |
+| File selection | [discovery](../dvd_remux/discovery.py), [indexes](../dvd_remux/indexes.py), [managers](../dvd_remux/managers.py), [placement](../dvd_remux/placement.py), [shared managers](../dvd_remux/shared.py) | Traverse folders, identify duplicates, match navigation and manager evidence, and verify approved copies. |
 | Title planning | [analysis](../dvd_remux/analysis.py), [authored](../dvd_remux/authored.py) | Probe partial and joined streams, group titles and read bounded DVD metadata. |
 | Source inventory | [sectors](../dvd_remux/sectors.py), [clocks](../dvd_remux/clocks.py) | Inspect DVD packs and construct packet-level timestamp corrections. |
 | Assembly | [remux](../dvd_remux/remux.py) | Plan destinations, build FFmpeg input and chapter metadata, stage outputs and publish without overwriting. |

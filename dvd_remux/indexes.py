@@ -299,7 +299,8 @@ def audit(root, fileset=None, include_menus=False):
             expected = end
         if expected != m.end:
             problems.append(f"{label}: gap from sector {expected} to {m.end - 1}")
-    records, warnings, repairs = plan_managers(root, managers, plan, changes, problems, profiles)
+    records, warnings, repairs = plan_managers(
+        root, managers, plan, changes, problems, profiles, exact=not inferred)
     index_repairs += repairs
     coverage["missing_manager_folders"] = sorted(
         {prefix.parent for prefix in prefixes.values()} -
@@ -316,13 +317,49 @@ def audit(root, fileset=None, include_menus=False):
         target = Path(".originals") / rel
         plan[target] = rel, digest(root/rel, False)
         changes.append(f"Preserve damaged {rel} as {target}")
-    coverage.update(covered_files=len({p for p, _ in plan.values()}), planned_files=len(plan),
-                    files=[dict(source=p, target=dest, sha256=sha.hex())
-                           for dest, (p, sha) in plan.items()])
+    update_coverage(coverage, plan)
     evidence = [f"{rel}: inferred index match, {len(gaps)} missing NAV blocks"
                 for rel, gaps in inferred.items()]
     status = "misplaced" if changes else ("inferred" if inferred else "passed")
     return Audit(status, changes + evidence, plan, findings, index_repairs, records, warnings, coverage, placement)
+
+
+def update_coverage(coverage, plan):
+    coverage.update(covered_files=len({p for p, _ in plan.values()}), planned_files=len(plan),
+                    files=[dict(source=p, target=dest, sha256=sha.hex())
+                           for dest, (p, sha) in plan.items()])
+
+
+def offer_shared(audit, dry_run):
+    """Change only the proposed copies. The normal confirmation still applies."""
+    for record in audit.managers:
+        homes = record.get("shared_candidates")
+        if not homes:
+            continue
+        parent = record["folder"]
+        location = "the input folder" if parent == Path(".") else str(parent)
+        print(f"Shared manager in {location} matches {', '.join(map(str, homes))}. "
+              "Original ownership is unknown. Copies would be inferred reconstructions.")
+        if dry_run:
+            return
+        try:
+            answer = input("Copy shared VIDEO_TS files into each listed disc folder? (Y)es / (N)o [N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            audit.warnings.append(f"{parent}: VIDEO_TS files unassigned, preserving their original location")
+            return
+        record.pop("destination")
+        record.update(status="shared", inferred_destinations=homes)
+        for source in record["files"]:
+            name = source.name.upper()
+            original = audit.plan.pop(parent/name)
+            for home in homes:
+                audit.plan[home/name] = original
+        audit.status = "misplaced"
+        audit.issues.append(f"Inferred reconstruction from {location} into {len(homes)} disc folders")
+        audit.organization["missing_manager_folders"] = []
+        update_coverage(audit.organization, audit.plan)
 
 
 def organize(root, plan, original=None):

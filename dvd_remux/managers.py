@@ -6,6 +6,7 @@ from .authored import short, table
 from .discovery import digest
 from .placement import compare, manager_slots, title_profile, unique_assignment
 from .indexes import SECTOR, address_map, navigation, u32
+from .shared import compatible as shared_manager_compatible
 
 
 def read_manager(path):
@@ -67,7 +68,7 @@ def pair_split_indexes(root, groups, profiles):
             groups[a][second] = groups.pop(b)[second]
 
 
-def plan_managers(root, groups, plan, changes, problems, titles=None):
+def plan_managers(root, groups, plan, changes, problems, titles=None, *, exact=True):
     """Preserve local evidence. Relocation needs one corroborated destination."""
     if not groups:
         return [], [], 0
@@ -121,7 +122,6 @@ def plan_managers(root, groups, plan, changes, problems, titles=None):
                     continue
                 else:
                     record["status"] = "unassigned"
-                    warnings.append(f"{folder}: VIDEO_TS files unassigned, preserving their original location")
             checked = bool(matches.get(home))
             if checked:
                 record["status"] = "matched"
@@ -146,6 +146,15 @@ def plan_managers(root, groups, plan, changes, problems, titles=None):
                 if home != folder and "VOB" in files:
                     problems.append(f"{folder}: cannot relocate an unreferenced manager menu")
                     continue
+            if (record["status"] == "unassigned" and len(groups) == 1 and len(profiles) > 1
+                    and exact and not problems and len(valid) == 2
+                    and set(slots) == {1} and set(slots[1].titles) == {1}
+                    and slots[1].attributes is not None and all(matches.values())
+                    and all(p.parent == folder and profile[1].programs for p, profile in profiles.items())
+                    and shared_manager_compatible(root, files, menu, profiles, plan)):
+                record["shared_candidates"] = sorted(profiles)
+            elif profiles and home not in profiles:
+                warnings.append(f"{folder}: VIDEO_TS files unassigned, preserving their original location")
         else:
             if profiles and folder not in profiles and changes and set(files) == {"VOB"}:
                 raise RecoveryError(f"Cannot place manager {files['VOB']} unambiguously")

@@ -26,6 +26,8 @@
 - Use manager title references, sector limits, program chains and stream
   attributes to place mixed title sets when there is one supported assignment.
   Show placement totals in the summary and candidate evidence in the report.
+- Offer separately approved copies of a compatible shared manager for
+  simple DVD collections. Label inferred reconstructions and verify each copy.
 - Exclude interactive cells from automatic chapters. Align playback review
   times across derivatives, including nonzero recording origins.
 - Stream archive evidence, estimate scratch space by filesystem and run

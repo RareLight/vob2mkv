@@ -88,7 +88,7 @@ provides a map. Very short manager menus can have a single navigation pack.
 - If multiple discs fit, the organizer preserves the manager files at their
   original relative location and reports the uncertainty. For example,
   a shared parent folder can retain one unassigned manager group above two
-  disc folders. The organizer never duplicates that group across both discs.
+  disc folders. A narrow exception requires [separate consent](#shared-managers).
 - A verified counterpart can replace an invalid or missing IFO or BUP in
   the copy. Replaced index bytes are kept separately at
   `organized/.originals/<original relative path>`. Keep this hidden directory
@@ -96,6 +96,33 @@ provides a map. Very short manager menus can have a single navigation pack.
 - Conflicting usable indexes, inconsistent menu maps or competing targets
   prevent organization. A loose menu with no identifiable disc can also
   stop the operation. Review the source layout before proceeding.
+
+### Shared managers
+
+Sometimes a parent folder has the only `VIDEO_TS.*` files for several
+recordings. Run `vob2mkv /path/to/collection --dry-run` to see whether
+the manager qualifies. A normal run asks separately whether to copy it
+into each listed disc folder. **No** (the default) keeps the shared files
+in their original relative location. **Yes** proposes one set per disc
+inside `organized/`, with no extra set at its root. The usual organization
+confirmation still comes before writing any copies.
+
+This is an **inferred reconstruction**. Matching indexes cannot prove who
+owned a menu or whether its pictures and labels suit each recording. Review
+each disc before relying on it. Keep the source files.
+
+The offer requires an identical IFO/BUP pair, exact VOB matches and a
+single title in one title set in each immediate child disc. All discs
+must match the manager's chapters, program information and stream attributes.
+The audit checks direct [navigation commands](https://dvd.sourceforge.net/dvdinfo/vmi.html)
+and their title and menu targets without running them. It supports simple
+first-play and single-language manager chains with pre-commands only.
+Manager buttons, unsupported commands, missing menu targets or another
+manager group disable the offer. DVD player behavior remains unverified.
+
+Every copy gets a SHA-256 check. With `--include-menus`, the shared menu
+enters the remux once during reconstruction. A later run directly on the
+organized folders treats identical menus as ordinary duplicate inputs.
 
 ### Using disc managers to place mixed title sets
 

@@ -25,6 +25,11 @@ def organization(audit, copied):
         if audit.managers:
             states = Counter(r["status"] for r in audit.managers)
             print("  Disc managers  " + ", ".join(f"{n} {s}" for s,n in sorted(states.items())))
+            for record in audit.managers:
+                if "inferred_destinations" in record:
+                    action = "copied" if copied else "proposed"
+                    print(f"  Inferred reconstruction  Shared VIDEO_TS files {action} for "
+                          f"{len(record['inferred_destinations'])} discs. Original ownership unknown.")
         if audit.title_placement:
             matched = [r for r in audit.title_placement if "target" in r]
             changed = sum(r["target"] != r["proposed"] for r in matched)
