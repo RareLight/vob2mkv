@@ -1,0 +1,147 @@
+"""Stream-copy remuxing and no-clobber publication."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from contextlib import contextmanager, ExitStack
+
+from .analysis import RecoveryError, layout, media
+from .clocks import clock_filters
+from .authored import markers, common_languages, palette
+
+
+def destination(name, origin):
+    # Preserve an explicit directory, including "./" for the working directory.
+    return (origin / name if not os.path.dirname(name) else Path(name)).absolute()
+
+
+def jobs_for(titles, output, split, recover, notes, beside_sources=False):
+    incompatible = any(layout(t.info) != layout(titles[0].info) for t in titles[1:])
+    if incompatible and not split:
+        if not recover:
+            raise RecoveryError("Incompatible title layouts. Use --split-titles to preserve tracks.")
+        notes.append("Incompatible title layouts, writing separate files")
+        split = True
+    if not split and any(s["codec_name"] == "dvd_subtitle" for s in media(titles[0].info)) and not palette(titles):
+        notes.append("No shared reliable DVD subtitle palette. Consider --split-titles")
+    if split:
+        jobs = []
+        for i, title in enumerate(titles, 1):
+            parent = title.folder if beside_sources else output.parent
+            jobs.append((parent / f"{output.stem}.title-{i:02}.mkv", [title]))
+        return jobs
+    return [(output, titles)]
+
+
+def preflight(jobs, dry):
+    volumes = {}
+    for output, titles in jobs:
+        parent = output.parent
+        # A dry run can preview split files in a yet-to-be-created organized tree.
+        if dry:
+            while not parent.exists() and parent != parent.parent:
+                parent = parent.parent
+        device = parent.stat().st_dev
+        parent, size = volumes.get(device, (parent, 0))
+        volumes[device] = parent, size + sum(p.stat().st_size for t in titles for p in t.paths)
+        print(f"Destination: {output}")
+        if os.path.lexists(output):
+            if not dry:
+                raise RecoveryError(f"Already exists: {output}")
+            print("Destination already exists, conversion would stop")
+    for parent, size in volumes.values():
+        required = size + max(size // 50, 1024 * 1024)
+        free = shutil.disk_usage(parent).free
+        print(f"Estimated space with reserve: {required:,} bytes, available: {free:,}")
+        if free < required:
+            raise RecoveryError(f"Insufficient space for estimated output and reserve on {parent}")
+
+
+@contextmanager
+def staging(jobs):
+    """Keep final names invisible until all checks pass. link never replaces."""
+    with ExitStack() as stack:
+        folders = {}
+        staged = []
+        for output, _ in jobs:
+            if output.parent not in folders:
+                tmp = tempfile.TemporaryDirectory(prefix=".vob2mkv-", dir=output.parent)
+                folders[output.parent] = Path(stack.enter_context(tmp))
+            staged.append((folders[output.parent] / output.name, output))
+        yield [path for path, _ in staged]
+        published = []
+        try:
+            for path, output in staged:
+                os.link(path, output)
+                published.append((path, output))
+        except BaseException:
+            for path, output in published:
+                if output.exists() and path.samefile(output):
+                    output.unlink()
+            raise
+
+
+def playlist(titles):
+    private = palette(titles)
+    if private:
+        for stream in titles[0].info["streams"]:
+            yield f"stream\nexact_stream_id {int(stream['id'],0)}\n"
+            if stream.get("codec_name") == "dvd_subtitle":
+                yield f"stream_codec dvd_subtitle\nstream_extradata {private.hex()}\n"
+    for title in titles:
+        url = title.url.replace("'", r"'\''")
+        yield f"file '{url}'\noption probesize 100M\noption analyzeduration 100M\n"
+        if title.duration and title.duration > 0:
+            yield f"duration {title.duration:.6f}\n"
+
+
+def chapters(titles):
+    if any(not t.duration or t.duration < 0 for t in titles):
+        raise RecoveryError("Cannot create chapters without title durations")
+    yield ";FFMETADATA1\n"
+    for start, end, label in markers(titles):
+        yield (f"[CHAPTER]\nTIMEBASE=1/1000000\nSTART={start}\nEND={end}\n"
+               f"title={label}\n")
+
+
+def archive_codec(stream):
+    if stream["codec_name"] == "pcm_dvd":
+        depth = int(stream.get("bits_per_raw_sample", 0))
+        if depth not in (16,20,24):
+            raise RecoveryError("Unknown DVD PCM precision")
+        return "pcm_s16be" if depth == 16 else "pcm_s24be"
+    return stream["codec_name"]
+
+
+def remux(titles, output, add_chapters, notes):
+    # Even recovery must preserve packet identity, including flagged packets.
+    cmd = ["ffmpeg", "-hide_banner", "-v", "warning", "-nostdin", "-n",
+           "-fflags", "+genpts", "-protocol_whitelist", "file,pipe,concat",
+           "-f", "concat", "-safe", "0", "-i", "pipe:0"]
+    if add_chapters:
+        metadata = output.with_suffix(".ffmeta")
+        metadata.write_text("".join(chapters(titles)), encoding="utf8")
+        cmd += ["-f", "ffmetadata", "-i", str(metadata), "-map_chapters", "1"]
+    for idx, code in common_languages(titles).items():
+        cmd += [f"-metadata:s:{idx}", f"language={code}"]
+    cmd += ["-map", "0", "-map", "-0:d?"]
+    for i, stream in enumerate(media(titles[0].info)):
+        if stream["codec_name"] != "pcm_dvd":
+            cmd += [f"-c:{i}", "copy"]
+        else:
+            if any(t.clock_repairs for t in titles):
+                raise RecoveryError("DVD PCM repacking cannot apply packet clock filters")
+            cmd += [f"-c:{i}", archive_codec(stream), f"-metadata:s:{i}",
+                    f"DVD_CHANNEL_LAYOUT={stream.get('channel_layout', 'unknown')}"]
+    cmd += [*clock_filters(titles), "-f", "matroska", str(output)]
+    with tempfile.TemporaryFile() as log:
+        result = subprocess.run(cmd, input="".join(playlist(titles)).encode(),
+                                stderr=log, timeout=7200)
+        size = log.tell()
+        log.seek(max(0, size - 4096))
+        warnings = log.read().decode(errors="replace").strip()
+    if result.returncode:
+        raise RecoveryError(f"FFmpeg failed on {output.name}: {warnings}")
+    if warnings:
+        notes.append(f"{output.name} FFmpeg warnings (last 4 KiB): {warnings}")

@@ -1,0 +1,38 @@
+"""Portable SHA-256 manifests. Paths are relative to the manifest."""
+import os
+from pathlib import Path
+import re
+
+from .analysis import RecoveryError
+from .discovery import digest
+
+
+def write_manifest(staged, destination, sources, products):
+    entries = dict(sources)
+    for actual, published in products:
+        entries[published] = digest(actual, False).hex()
+    with staged.open("x", encoding="utf8") as out:
+        for path, sha in entries.items():
+            rel = os.path.relpath(path.resolve(), destination.parent.resolve())
+            if any(c in rel for c in "\r\n\\"):
+                raise RecoveryError(f"Unsupported manifest filename: {rel!r}")
+            out.write(f"{sha}  {rel}\n")
+
+
+def check_manifest(path):
+    failed = []
+    count = 0
+    with path.open(encoding="utf8") as src:
+        for line in src:
+            match = re.fullmatch(r"([a-fA-F0-9]{64}) [ *](.+)", line.rstrip("\r\n"))
+            if not match or Path(match[2]).is_absolute():
+                raise RecoveryError("Invalid relative SHA-256 manifest")
+            file = path.parent / match[2]
+            count += 1
+            if (file.is_symlink() or not file.is_file()
+                    or digest(file, False).hex() != match[1].lower()):
+                failed.append(match[2])
+    if not count or failed:
+        raise RecoveryError(f"Manifest verification failed ({len(failed)} of {count} entries failed): "
+                            + (", ".join(failed) or "empty manifest"))
+    print(f"Run summary — SHA-256 verified for {count} files. No changes made.")

@@ -1,0 +1,231 @@
+import argparse
+from dataclasses import asdict
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import signal
+
+from .authored import attach
+from .analysis import analyze, media, RecoveryError
+from .verification import inventory, verify
+from .discovery import discover, collection_files, digest
+from .fixity import check_manifest, write_manifest
+from .diagnostics import decode, describe_errors
+from .indexes import audit, organize
+from .remux import destination, jobs_for, preflight, remux, staging
+from .summary import console_messages, decode_totals, organization, remux_summary
+
+
+def describe(titles, root, planned):
+    for i, title in enumerate(titles, 1):
+        print(f"Title {i} ({title.reason}), {title.duration or 0:.3f}s")
+        for p in title.paths:
+            origin = f" (from {p.relative_to(root)})" if p in planned else ""
+            print(f"  {planned.get(p, p).relative_to(root)}{origin}")
+        for s in media(title.info):
+            details = " ".join(str(s[k]) for k in ("width", "height", "sample_aspect_ratio",
+                               "sample_rate", "channel_layout") if k in s)
+            print(f"  {s.get('id', '?')} {s['codec_type']} {s['codec_name']} {details}")
+
+
+def warn(notes, strict, decode_count=0):
+    for msg in console_messages(notes, decode_count):
+        print(f"Warning: {msg}", file=sys.stderr)
+
+    if strict and notes:
+        raise RecoveryError("Strict mode stopped on warnings")
+
+
+def snapshot(paths):
+    return [(st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+            for st in (p.stat() for p in paths)]
+
+
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def write_report(path, args, audit_result, root, notes, paths=(), titles=(), results=()):
+    report = {
+        "options": vars(args), "inputs": paths, "source_folder": root,
+        "index_audit": audit_result.report(),
+        "skipped": [p for p in paths if not any(p in t.paths for t in titles)],
+        "titles": [{"files": t.paths, "sector_scan": t.sectors, "completeness": t.accounting,
+                    "authored": t.authored, "reason": t.reason, "duration": t.duration,
+                    "clock_repairs": [asdict(c) for c in t.clock_repairs],
+                    "streams": media(t.info), "packets": t.packets} for t in titles],
+        "outputs": results, "warnings": notes
+    }
+    path.write_text(json.dumps(report, default=str, indent=2) + "\n", encoding="utf8")
+
+
+def inspect_archive(path, report):
+    target = path.with_suffix(".errors.json")
+    if report:
+        preflight([(target, [])], False)
+    initial = snapshot([path])
+    print(f"Checking {path.name} for decode errors only", flush=True)
+    info = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)
+    ], timeout=90))
+    errors = decode(path, info)
+    if initial != snapshot([path]):
+        raise RecoveryError("Input changed during inspection")
+    warn(list(describe_errors(path, errors)), False, len(errors))
+    if report:
+        data = {"file": str(path), "decode_ok": not errors, "decode_errors": errors}
+        with staging([(target, [])]) as staged:
+            staged[0].write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
+        print(f"Created {target}")
+    print("\nRun summary — MKV inspection only, media unchanged")
+    print("  " + decode_totals(errors))
+    print("  Source hashes and timing were not compared.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Remux VOBs and verify packet hashes and A/V timing")
+    parser.add_argument("collection", nargs="?",
+                        help="DVD collection (recursive, default: current folder) or MKV / SHA-256 manifest to check")
+    parser.add_argument("output", nargs="?",
+                        help="MKV name in the collection (default: output.mkv) or explicit path")
+    parser.add_argument("-i", "--input-dir", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--include-menus", action="store_true", help="include menu VOBs as media")
+    parser.add_argument("--dry-run", action="store_true", help="preview and scan inputs without writing files")
+    parser.add_argument("--force", action="store_true",
+                        help="with --recover, accept reported packet or timing mismatches")
+    parser.add_argument("--repair-clocks", action="store_true",
+                        help="repair internal timestamp glitches and shared clock resets")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--strict", action="store_true", help="reject all recovery warnings")
+    mode.add_argument("--recover", action="store_true",
+                      help="repair clocks, allow reported damage and split incompatible titles")
+    parser.add_argument("--split-titles", action="store_true", help="write one MKV per title")
+    parser.add_argument("--chapters", action="store_true", help="import DVD chapters or mark title boundaries")
+    parser.add_argument("--report", action="store_true",
+                        help="save .report.json for a remux or .errors.json for an existing MKV")
+    args = parser.parse_intermixed_args(argv)
+    if args.force and not args.recover:
+        parser.error("--force requires --recover")
+    if args.input_dir is not None:
+        if args.output:
+            parser.error("specify the input folder only once")
+        args.output = args.collection
+    else:
+        args.input_dir = Path(args.collection) if args.collection else Path.cwd()
+    del args.collection
+    if args.output is not None and Path(args.output).suffix.lower() != ".mkv":
+        parser.error("Output must have the .mkv extension")
+    signal.signal(signal.SIGTERM, interrupt)
+    result = corrected = None
+    try:
+        root = args.input_dir.resolve(strict=True)
+        if root.is_file() and root.suffix.lower() == ".sha256":
+            if args.output or any(value for key, value in vars(args).items() if key != "input_dir"):
+                parser.error("Manifest checks take no additional options")
+            check_manifest(root)
+            return 0
+        if root.is_file() and root.suffix.lower() == ".mkv":
+            if (args.output or args.dry_run or args.recover or args.strict or args.include_menus
+                    or args.repair_clocks or args.chapters or args.split_titles):
+                parser.error("Only --report applies when checking an existing MKV")
+            inspect_archive(root, args.report)
+            return 0
+        if not root.is_dir():
+            raise RecoveryError(f"Expected a DVD folder: {root}")
+        name = args.output or "output.mkv"
+        args.output = destination(name, root)
+        def originals(folder):
+            return [p for p in collection_files(folder) if p.suffix.lower() in (".vob", ".ifo", ".bup")]
+        sources = originals(root)
+        vob_count = sum(p.suffix.lower() == ".vob" for p in sources)
+        initial = snapshot(sources)
+        result = audit(root)
+        print(f"Index audit: {result.status}")
+        notes = []
+        planned = {}
+        if result.status == "misplaced" and not args.dry_run:
+            for issue in result.issues:
+                print(issue)
+            corrected = organize(root, result.plan)
+            if not corrected:
+                print("Stopped before remuxing misplaced files.")
+                print("\nRun summary — stopped, no files written")
+                organization(result, corrected)
+                return 0
+            root = corrected
+            copies = originals(root)
+            sources.extend(copies)
+            initial.extend(snapshot(copies))
+        elif result.status in ("misplaced", "unresolved", "inferred"):
+            notes.extend(result.issues)
+            if result.status == "misplaced":
+                print("Previewing the proposed organization using original files.")
+                planned = {root / source: root / "organized" / target
+                           for target, (source, _) in result.plan.items() if target.suffix == ".VOB"}
+        for tool in ("ffmpeg", "ffprobe"):
+            if not shutil.which(tool):
+                raise RecoveryError(f"Missing executable: {tool}")
+        paths = discover(root, args.include_menus, notes, planned)
+        titles = analyze(paths, notes, args.recover, root, planned)
+        attach(titles, root, result, planned, notes)
+        repair = args.recover or args.repair_clocks
+        output = args.output
+        jobs = jobs_for(titles, output, args.split_titles, args.recover, notes,
+                        beside_sources=name == output.name)
+        warn(notes, args.strict)
+        destinations = list(jobs)
+        if args.report:
+            destinations.append((output.with_suffix(".report.json"), []))
+        manifest = output.with_suffix(".sha256")
+        destinations.append((manifest, []))
+        preflight(destinations, args.dry_run)
+        before = len(notes)
+        digests = [inventory(group, repair, notes) for _, group in jobs]
+        describe(titles, root, planned)
+        warn(notes[before:], args.strict)
+        if args.dry_run:
+            remux_summary(result, corrected, paths, vob_count-len(paths), titles, jobs,
+                          args.chapters, notes)
+            return 0
+        results = []
+        with staging(destinations) as staged:
+            for path, (dest, group), expected in zip(staged, jobs, digests):
+                before = len(notes)
+                print(f"Remuxing {path.name}", flush=True)
+                remux(group, path, args.chapters, notes)
+                results.append(verify(path, group, args.chapters, expected, args.recover,
+                                      notes, force=args.force))
+                results[-1]["path"] = dest
+                results[-1]["sha256"] = digest(path, False).hex()
+                results[-1]["source_bytes_reconciled"] = all(t.accounting["reconciled"] for t in group)
+                for p in paths:
+                    if not any(p in t.paths for t in titles):
+                        results[-1]["timeline"].append(dict(kind="skipped_source", seconds=None,
+                                                            timestamp=None, file=str(p)))
+                warn(notes[before:], args.strict, len(results[-1]["decode_errors"]))
+            if args.report:
+                write_report(staged[-2], args, result, root, notes, paths, titles, results)
+            hashes = {Path(f["path"]): f["sha256"] for t in titles for f in t.sectors}
+            baseline = {p: hashes.get(p) or digest(p, False).hex() for p in sources}
+            baseline.update({r["path"]: r["sha256"] for r in results})
+            write_manifest(staged[-1], manifest, baseline,
+                           [(staged[-2], destinations[-2][0])] if args.report else [])
+            if initial != snapshot(sources):
+                raise RecoveryError("Input changed during conversion")
+        for dest, _ in destinations:
+            print(f"Created {dest}")
+        remux_summary(result, corrected, paths, vob_count-len(paths), titles, jobs,
+                      args.chapters, notes, results)
+        return 0
+    except KeyboardInterrupt:
+        print("Interrupted", file=sys.stderr)
+        status = 130
+    except (RecoveryError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        status = 1
+    print("\nRun summary — " + ("interrupted" if status == 130 else "failed"))
+    if result is not None:
+        organization(result, corrected)
+    return status
