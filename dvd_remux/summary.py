@@ -10,6 +10,29 @@ def count(n, noun, plural=None):
 
 
 def organization(audit, copied):
+    coverage = audit.organization
+    if coverage:
+        total = coverage["source_files"]
+        manager_count = count(coverage["manager_files"], "manager file")
+        if coverage["verified"]:
+            print(f"  Organization verified  {coverage['covered_files']}/{total} source files "
+                  f"preserved, including {manager_count}. All copy hashes matched.")
+        elif audit.plan:
+            print(f"  DVD inventory  {coverage['covered_files']}/{total} source files accounted for, "
+                  f"including {manager_count}. No copy verified.")
+        else:
+            print(f"  DVD inventory  {total} source files, {manager_count}. File coverage unverified.")
+        if audit.managers:
+            states = Counter(r["status"] for r in audit.managers)
+            print("  Disc managers  " + ", ".join(f"{n} {s}" for s,n in sorted(states.items())))
+        if audit.title_placement:
+            matched = [r for r in audit.title_placement if "target" in r]
+            changed = sum(r["target"] != r["proposed"] for r in matched)
+            print(f"  Title placement  {len(matched)} confirmed by manager evidence, "
+                  f"{changed} revised proposals, {len(audit.title_placement)-len(matched)} unconfirmed.")
+        missing = len(coverage.get("missing_manager_folders", []))
+        if missing:
+            print(f"  Manager index unavailable for {count(missing, 'disc folder')}.")
     if audit.status == "unavailable":
         print("  File placement unknown. No title-set IFO or BUP indexes available.")
         return
@@ -21,7 +44,8 @@ def organization(audit, copied):
     print(f"  Index matches  {len(audit.matches)-inferred:,} exact, {inferred:,} inferred, "
           + count(missing, "missing navigation block"))
     if audit.status == "misplaced":
-        moved = sum(m["file"] != m["target"] for m in audit.matches)
+        moved = sum(target.suffix == ".VOB" and target != source
+                    for target, (source, _) in audit.plan.items())
         action = "Corrections made in verified copies" if copied else "Corrections proposed only"
         print(f"  {action}  {count(moved, 'VOB name or location change')}, "
               + count(audit.index_repairs, "IFO/BUP rebuild"))

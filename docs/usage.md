@@ -33,7 +33,7 @@ a vertical bar, carriage return or newline cannot be used for VOB concatenation.
 | Option | Effect |
 | --- | --- |
 | `--dry-run` | Preview grouping, stream IDs, corrections, destinations and disk estimates. Hash the input without writing files or prompting. |
-| `--include-menus` | Include conventional `VIDEO_TS.VOB` and `VTS_nn_0.VOB` files as media. This does not recreate interactive menus. |
+| `--include-menus` | Include conventional `VIDEO_TS.VOB` and `VTS_nn_0.VOB` files as media. This affects MKV playback only. Organized copies always preserve surviving menus. Interactive navigation is not reproduced. |
 | `--chapters` | Import reliable DVD chapter starts, falling back to one marker per title. Requires known durations. |
 | `--split-titles` | Produce one numbered MKV per title. |
 | `--report` | Add a detailed JSON report. Verification, the terminal summary and the checksum manifest are automatic for remuxes. |

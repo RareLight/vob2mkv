@@ -19,8 +19,13 @@
   compare unaffected timestamps independently and flag temporary source drift.
 - Check AC-3 CRCs and native video timing. Reject incomplete decoder runs.
   Preserve usable audio from high-error recordings in listening copies.
-- Recheck folder membership and manifest coverage. Keep requested manager
-  menus during organization and reject conflicting partial-sector donors.
+- Recheck folder membership and manifest coverage. Reject conflicting partial-sector donors.
+- Preserve DVD manager files and menu footage in organized copies regardless
+  of MKV menu selection. Check title references and menu navigation, recover
+  supported index pairs and report file coverage and ambiguous placement.
+- Use manager title references, sector limits, program chains and stream
+  attributes to place mixed title sets when there is one supported assignment.
+  Show placement totals in the summary and candidate evidence in the report.
 - Exclude interactive cells from automatic chapters. Align playback review
   times across derivatives, including nonzero recording origins.
 - Stream archive evidence, estimate scratch space by filesystem and run

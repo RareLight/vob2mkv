@@ -19,6 +19,8 @@ The summary separates three kinds of findings.
 
 - **Organization and metadata.** The index audit distinguishes exact and
   inferred matches, missing navigation blocks and unresolved placement.
+  When disc managers can be compared across the collection, it counts
+  confirmed title placements, revised proposals and unconfirmed matches.
   It counts VOB path changes and rebuilt IFO/BUP files in confirmed copies.
   The MKV metadata line lists imported language tags, subtitle palettes and
   chapter markers, including fallback title boundaries when applicable.
@@ -158,6 +160,31 @@ still appears during `--dry-run`.
 - Playback reports inherit the timeline from a sibling report with the
   matching archive SHA-256 and include their own edits. Keep the archive
   report beside the MKV. Split outputs may have only a collection report.
+
+### Organized file coverage
+
+`index_audit.organization` gives `source_files`, `covered_files`,
+`manager_files`, `missing_manager_folders` when known and the number of
+planned outputs. Each planned file records its source, target and SHA-256.
+Source paths are relative to the original collection. Targets are relative
+to the organized folder. Rebuilding an index can create an extra output.
+`verified` is true only after a confirmed copy passes hash and inventory
+checks. A file excluded from MKV playback can still be preserved and verified.
+
+`index_audit.managers` records each manager group's status, input hashes,
+title evidence, candidate folders, menu checks and planned index rebuilds
+where applicable. Review `ambiguous`, `unassigned`, `incomplete` and
+`conflict` entries independently of copy verification. The
+[manager audit](recovery.md#disc-manager-files) describes the decisions.
+
+`index_audit.title_placement` records the original index, initial
+`proposed` prefix, title-set size in sectors and program-chain check.
+Each candidate gives a destination, the manager's start sector, any known
+sector limit and whether stream attributes were available. A `compatible`
+value of `null` means insufficient evidence. The `reason` field explains
+an exclusion or uncertainty. A top-level `target` in the entry identifies
+a unique placement. It describes a proposal until the copy is verified.
+An empty list means the collection could not be compared as a complete set.
 
 Every remux writes a SHA-256 manifest beside the requested output, even
 without `--report`. It covers source DVD files, organized copies when used,

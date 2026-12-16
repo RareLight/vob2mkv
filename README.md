@@ -66,7 +66,11 @@ The second command writes these files inside `Show`.
 Existing files are never overwritten. A bare output name such as
 `"Concert.mkv"` goes in the input folder. If an index check suggests moving
 or renaming files, you can approve verified copies in `organized/`.
-Declining stops the remux.
+The copy preserves all discovered VOB, IFO and BUP files, including
+disc-level `VIDEO_TS.*` files. Menus stay out of the MKV unless you pass
+`--include-menus`. Declining stops the remux. Check the
+[manager audit](docs/recovery.md#disc-manager-files) before relying on
+the organized folder as an archive.
 
 ## If the recording is damaged
 

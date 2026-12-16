@@ -46,10 +46,10 @@ before trusting filename order. Use `--strict` to stop on warnings.
 
 The audit pairs byte-identical title-set IFOs and BUPs across folders and
 matches embedded NAV sector numbers and positions against all menu and title
-address maps. An intact VOB set stays together. For scattered parts the
+address maps. The initial proposal keeps intact VOB sets together. For scattered parts the
 proposal uses the index folder. If the index copies are also split, the
-start of the title must identify one of their folders. Check the proposed
-order before agreeing. Sector maps cannot establish the intended act names.
+start of the title can help identify one of their folders. Disc managers
+can refine this proposal. Check the proposed order before agreeing. Sector maps cannot establish the intended act names.
 
 The audit requires aligned sectors, at least three consistent NAV blocks
 per VOB, a unique assignment and full coverage without gaps or overlaps.
@@ -58,13 +58,8 @@ at least 98% of them present, no unexpected addresses
 and no competing map sharing a majority of the evidence. A match is labeled
 `inferred` in the audit and lists every missing address. Inference alone never
 triggers a copy. Review the proposed filenames before consenting to any change.
-When one index copy is usable it supplies both the new IFO and BUP. Unresolved index
-conflicts stop organization. Disc-level `VIDEO_TS.IFO` and `VIDEO_TS.BUP` are excluded.
-With `--include-menus`, the app keeps `VIDEO_TS.VOB` in a verified disc
-folder and stops before copying if placement is ambiguous. Only exact
-manager names are special, ignoring capitalization. A file such as
-`VIDEO_TS.1.VOB` still needs a title-set match.
-It prepares title sets for remuxing and does not author a playable DVD.
+A surviving title-set index can supply a missing or damaged counterpart.
+Unresolved index conflicts stop organization.
 
 An IFO describes the cell boundaries and starting sectors of video object
 units. Two fields in each valid navigation pack give its original sector.
@@ -73,6 +68,62 @@ even if the file begins mid-unit. This is evidence of placement only. Files
 with matching maps may still contain damaged pictures or sound. See the
 [IFO address tables](https://dvd.sourceforge.net/dvdinfo/ifo.html) and
 [DSI packet layout](https://dvd.sourceforge.net/dvdinfo/dsi_pkt.html).
+
+## Disc manager files
+
+An approved copy includes every discovered DVD VOB, IFO and BUP, including
+`VIDEO_TS.IFO` (disc navigation), `VIDEO_TS.BUP` (its backup) and
+`VIDEO_TS.VOB` (menu footage) when present. Only exact manager names are
+special, ignoring capitalization. A file such as `VIDEO_TS.1.VOB` still
+needs a title-set match. Use `--include-menus` only if you want menu
+footage in the MKV as well.
+
+The audit compares the [manager title table](https://dvd.sourceforge.net/dvdinfo/ifo_vmg.html)
+with the proposed title-set numbers, title references and chapter counts.
+It also checks menu length and navigation addresses when the manager
+provides a map. Very short manager menus can have a single navigation pack.
+
+- A manager group can move when only one disc matches the available
+  evidence. An identical stray backup can rejoin its uniquely matched pair.
+- If multiple discs fit, the organizer preserves the manager files at their
+  original relative location and reports the uncertainty. For example,
+  a shared parent folder can retain one unassigned manager group above two
+  disc folders. The organizer never duplicates that group across both discs.
+- A verified counterpart can replace an invalid or missing IFO or BUP in
+  the copy. Replaced index bytes are kept separately at
+  `organized/.originals/<original relative path>`. Keep this hidden directory
+  when moving the archive. Missing menu footage cannot be recreated.
+- Conflicting usable indexes, inconsistent menu maps or competing targets
+  prevent organization. A loose menu with no identifiable disc can also
+  stop the operation. Review the source layout before proceeding.
+
+### Using disc managers to place mixed title sets
+
+Two recordings may both be named `VTS_01`. Once each VOB has a unique
+navigation match, the organizer can use the managers to identify which
+folder and title-set number belong to each group of VOBs and indexes.
+
+The [manager tables](https://dvd.sourceforge.net/dvdinfo/ifo_vmg.html)
+give title references, chapters, angle counts and playback flags. The audit
+checks them against the chapter and program chains in each title set,
+including cell boundaries in its navigation map. It compares menu and title
+video, audio and subtitle descriptors when a manager has an attribute table.
+The distance to the next title set on the same disc limits the size of
+the preceding set. Padding is possible, and there is no such limit for
+the last set. A start sector alone cannot identify a disc.
+
+A revised placement requires a complete one-to-one match across the
+collection. A missing program chain, a gap in the footage or two equally
+plausible assignments cannot justify moving a title set. If two intact
+disc folders disagree with their managers, either the managers or the
+recordings could have been swapped. In that case the organizer withholds
+the copy plan. A shared manager above several discs can still be preserved
+without assigning it to a specific recording.
+
+The summary reports how many source files the plan covers and whether
+all copies passed SHA-256 verification. These checks cannot establish that
+a missing file was ever extracted or that the folder will play as an
+authored DVD. Existing `organized/` folders are never updated in place.
 
 ## Internal clock resets
 

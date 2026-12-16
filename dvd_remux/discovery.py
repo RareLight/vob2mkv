@@ -60,16 +60,22 @@ def collection_files(root):
 class Collection:
     """Freeze membership as well as file identities across audit and publication."""
 
-    def __init__(self, root):
+    def __init__(self, root, include_preserved=False):
         self.root = root
+        self.include_preserved = include_preserved
         self.files = self.scan()
 
     def scan(self):
         found = {}
-        for p in collection_files(self.root):
-            if p.suffix.lower() in (".vob", ".ifo", ".bup"):
-                st = p.stat()
-                found[p] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        folders = [self.root]
+        preserved = self.root / ".originals"
+        if self.include_preserved and preserved.is_dir() and not preserved.is_symlink():
+            folders.append(preserved)
+        for folder in folders:
+            for p in collection_files(folder):
+                if p.suffix.lower() in (".vob", ".ifo", ".bup"):
+                    st = p.stat()
+                    found[p] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
         return found
 
     def check(self):

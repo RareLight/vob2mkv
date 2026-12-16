@@ -107,7 +107,7 @@ def run(argv):
     parser.add_argument("output", nargs="?",
                         help="MKV name in the collection (default: output.mkv) or explicit path")
     parser.add_argument("-i", "--input-dir", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--include-menus", action="store_true", help="include menu VOBs as media")
+    parser.add_argument("--include-menus", action="store_true", help="include menus in MKV playback (organized copies always preserve menus)")
     parser.add_argument("--dry-run", action="store_true", help="preview and scan inputs without writing files")
     parser.add_argument("--force", action="store_true",
                         help="with --recover, accept reported packet or timing mismatches")
@@ -155,24 +155,25 @@ def run(argv):
         original = Collection(root)
         current = original
         sources = list(original.files)
-        result = audit(root, original.files, args.include_menus)
+        result = audit(root, original.files)
         original.check()
         print(f"Index audit: {result.status}")
-        notes = []
+        notes = list(result.warnings)
         planned = {}
         if result.status == "misplaced" and not args.dry_run:
-            for issue in result.issues:
+            for issue in result.issues + result.warnings:
                 print(issue)
-            corrected = organize(root, result.plan)
+            corrected = organize(root, result.plan, original)
             if not corrected:
                 print("Stopped before remuxing misplaced files.")
                 print("\nRun summary — stopped, no files written")
                 organization(result, corrected)
                 return 0
             root = corrected
-            current = Collection(root)
+            current = Collection(root, include_preserved=True)
             if set(current.files) != {root / target for target in result.plan}:
                 raise RecoveryError("Unexpected files in organized collection")
+            result.organization["verified"] = True
             sources.extend(current.files)
         elif result.status in ("misplaced", "unresolved", "inferred"):
             notes.extend(result.issues)
@@ -234,14 +235,20 @@ def run(argv):
                         results[-1]["timeline"].append(dict(kind="skipped_source", seconds=None,
                                                             timestamp=None, file=str(p)))
                 warn(notes[before:], args.strict)
-            if args.report:
-                write_report(staged[-2], args, result, root, notes, paths, titles, results, excluded)
             hashes = {Path(f["path"]): f["sha256"] for t in titles for f in t.sectors}
             baseline = {p: hashes.get(p) or digest(p, False).hex() for p in sources}
+            if corrected:
+                for target, (source, expected) in result.plan.items():
+                    if (baseline[original.root / source] != expected.hex()
+                            or baseline[root / target] != expected.hex()):
+                        result.organization["verified"] = False
+                        raise RecoveryError(f"Organized file or original changed: {target}")
+            if args.report:
+                write_report(staged[-2], args, result, root, notes, paths, titles, results, excluded)
             baseline.update({r["path"]: r["sha256"] for r in results})
             write_manifest(staged[-1], manifest, baseline,
                            [(staged[-2], destinations[-2][0])] if args.report else [],
-                           required=[*paths, *(p for p, _ in destinations[:-1])])
+                           required=[*sources, *paths, *(p for p, _ in destinations[:-1])])
             original.check()
             if current is not original:
                 current.check()
