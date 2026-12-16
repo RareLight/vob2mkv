@@ -2,7 +2,7 @@
 from collections import Counter
 
 from .authored import common_languages, palette
-from .diagnostics import timestamp
+from .diagnostics import DecodeWarning, timestamp
 
 
 def count(n, noun, plural=None):
@@ -57,10 +57,7 @@ def verification(results):
     damaged = sum(r["status"] == "damaged" for r in results)
     forced = sum(len(r["forced_mismatches"]) for r in results)
     packets = sum(sum(r["packets"]) for r in results)
-    matches = all(r["packets"] == r["source_packets"] and
-                  all(i in r["pcm_sample_hashes"] or a == b
-                      for i, (a, b) in enumerate(zip(r["source_hashes"], r["output_hashes"])))
-                  for r in results)
+    matches = all(r["checks"]["payload"] == "passed" for r in results)
     print(f"  Verification  {len(results)-damaged:,} passed, {damaged:,} damaged")
     if forced:
         print(f"  Warning  {count(forced, 'mismatch', 'mismatches')} accepted with --force")
@@ -71,12 +68,14 @@ def verification(results):
     timing = [r["timing"] for r in results]
     worst = max(t["max_relative_error_ms"] for t in timing)
     state = "within tolerance"
-    if not all(t["complete"] for t in timing):
+    if any(r["checks"]["planned_timing"] == "incomplete" for r in results):
         state = "INCOMPLETE"
-    elif any(t["max_relative_error_ms"] > t["tolerance_ms"] for t in timing):
+    elif any(r["checks"]["planned_timing"] != "passed" for r in results):
         state = "OUTSIDE TOLERANCE"
     print(f"  Timing  {worst:.3f} ms maximum measured change from plan ({state})")
-    offsets = sum(e["kind"] == "review_av_offset" for r in results for e in r["timeline"])
+    offsets = sum(r["checks"]["offset_warnings"] for r in results)
+    if any(not r["checks"]["cadence_complete"] for r in results):
+        print("  Source A/V cadence comparison incomplete or unavailable.")
     if offsets:
         print("  Review  " + count(offsets, "audio/video offset warning"))
     if not matches:
@@ -93,14 +92,18 @@ def decode_totals(events):
     return f"Decode errors  {count(total, 'review point')} ({details})"
 
 
-def console_messages(messages, decode_count):
-    # Verification appends the decode locations last. Keep the final one
-    # because it can flag an incomplete scan. JSON retains every location.
-    if decode_count <= 5:
+def console_messages(messages):
+    positions = [i for i, message in enumerate(messages) if isinstance(message, DecodeWarning)]
+    if len(positions) <= 5:
         return messages
-    first_decode = len(messages) - decode_count
-    omitted = count(decode_count - 5, "decode location")
-    return [*messages[:first_decode+4], f"{omitted} omitted from the terminal.", messages[-1]]
+    omitted = set(positions[4:-1])
+    result = []
+    for i, message in enumerate(messages):
+        if i == positions[4]:
+            result.append(count(len(omitted), "decode location") + " omitted from the terminal.")
+        if i not in omitted:
+            result.append(message)
+    return result
 
 
 def remux_summary(audit, copied, paths, excluded, titles, jobs, chapters, notes, results=None):
@@ -120,6 +123,15 @@ def remux_summary(audit, copied, paths, excluded, titles, jobs, chapters, notes,
     unresolved = sum(not t.accounting["reconciled"] for t in titles)
     print(f"  Source scan  {count(ranges, 'suspect sector range')}, "
           f"{count(unresolved, 'title')} with unreconciled bytes")
+    steps = sum(t.accounting.get("clock_steps", 0) for t in titles)
+    if steps:
+        print(f"  Source clock  {count(steps, 'step')} of at least 20 ms")
+    drift = [(i, e) for i, t in enumerate(titles, 1) for e in t.excursions]
+    if drift:
+        title, peak = max(drift, key=lambda pair: pair[1]["peak_ms"])
+        print(f"  Source A/V drift  {len(drift)} intervals, peak {peak['peak_ms']:.1f} ms "
+              f"on title {title}, track {peak['track']} at {peak['start_ms']/1000:.3f}–"
+              f"{peak['end_ms']/1000:.3f}s into title ({peak['confidence']})")
     changes = Counter(c.kind for t in titles for c in t.clock_repairs)
     action = "planned" if preview else "applied"
     if changes:

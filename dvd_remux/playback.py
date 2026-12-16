@@ -11,7 +11,8 @@ import sys
 import tempfile
 
 from .analysis import RecoveryError
-from .remux import destination, staging
+from .diagnostics import audio_options, origin_ms
+from .remux import destination, preflight, staging
 from .fixity import write_manifest
 from .discovery import digest
 from .review import event, inherit_timeline
@@ -81,10 +82,14 @@ def ffmpeg(*args):
 def decode(src, folder, name, channels, strict, codec, rate):
     # The tee muxer records the exact PCM frame positions and timing from the
     # same decode. Corrupt packets can leave holes, even in the tolerant pass.
-    options = ["-err_detect", "crccheck+explode"] if strict else []
+    options = audio_options([{"codec_type": "audio", "codec_name": codec}]) if strict else []
+    if strict and not options:
+        options = ["-err_detect", "crccheck+explode"]
     if codec == "ac3":
         options.extend(["-drc_scale", "0"])
-    cmd = ffmpeg("-copyts", *options, "-i", src, "-map", "0:a:0",
+    # Do not fail merely because many frames failed to decode (exit 69).
+    # Both ledgers still have to pass the byte, timestamp and sample checks.
+    cmd = ffmpeg("-copyts", "-max_error_rate", "1", *options, "-i", src, "-map", "0:a:0",
                  "-c:a", "pcm_f32le", "-f", "tee",
                  f"[f=f32le]{name}.pcm|[f=framecrc]{name}.crc")
     with tempfile.TemporaryFile() as errors:
@@ -94,18 +99,24 @@ def decode(src, folder, name, channels, strict, codec, rate):
             raise RecoveryError(f"{name} decode failed: {errors.read(512).decode(errors='replace')}")
     offsets = {}
     size = 0
+    time_base = False
+    previous = None
     with (folder / f"{name}.crc").open() as log:
         for line in log:
             if line.startswith("#"):
-                if line.startswith("#tb") and line.strip().split()[-1] != f"1/{rate}":
-                    raise RecoveryError("Unexpected PCM time base")
+                if line.startswith("#tb"):
+                    time_base = line.strip().split()[-1] == f"1/{rate}"
+                    if not time_base:
+                        raise RecoveryError("Unexpected PCM time base")
                 continue
             _, _, pts, length, count, *_ = line.split(",")
-            if int(length) <= 0 or int(count) != int(length)*channels*4 or int(pts) in offsets:
+            if (not time_base or int(length) <= 0 or int(count) != int(length)*channels*4
+                    or (previous is not None and int(pts) <= previous)):
                 raise RecoveryError("Unexpected decoded audio frame layout")
-            offsets[int(pts)] = (size, int(length))
+            previous = int(pts)
+            offsets[previous] = (size, int(length))
             size += int(count)
-    if (folder / f"{name}.pcm").stat().st_size != size:
+    if not time_base or (folder / f"{name}.pcm").stat().st_size != size:
         raise RecoveryError(f"Incomplete {name} audio")
     return offsets
 
@@ -244,8 +255,15 @@ def video_hash(path):
     return digest.hexdigest()
 
 
+def audio_storage(samples, channels, bits, packets):
+    # Strict, tolerant and aligned float PCM, prepared integer PCM, two
+    # frame ledgers and an uncompressed estimate for the FLAC track.
+    raw = samples * channels
+    return raw * (bits // 8), raw * (12 + bits // 8) + 192 * packets
+
+
 def convert(src, dst, bits):
-    info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams",
+    info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-show_format",
                                                "-of", "json", str(src)]))
     streams = info["streams"]
     audio = [s for s in streams if s["codec_type"] == "audio"]
@@ -269,6 +287,11 @@ def convert(src, dst, bits):
     if not times or any(b < a or (a == b and not codec.startswith("pcm")) for a,b in zip(times, times[1:])):
         raise RecoveryError("Missing or overlapping audio timestamps")
     folder = dst.parent
+    last = packets[-1].split(",")[1]
+    tail = int(last)*ms if last.isdigit() else FRAME
+    samples = max(times[-1] - times[0] + tail, len(times) * (FRAME if codec == "ac3" else 1))
+    encoded, scratch = audio_storage(samples, channels, bits, len(times))
+    preflight([(dst, [])], False, {dst: src.stat().st_size + encoded}, [(folder, scratch)])
     clean = decode(src, folder, "strict", channels, True, codec, rate)
     alt = decode(src, folder, "fallback", channels, False, codec, rate)
     if times[0] < 0:
@@ -334,12 +357,18 @@ def convert(src, dst, bits):
         now = start + length
     if abs(now * ms - times[-1] - lengths[times[-1]]) > 2*ms:
         raise RecoveryError("Playback audio duration changed")
+    origin = origin_ms(info)
+    for intervals in (bridges, overlaps, mutes):
+        for item in intervals:
+            for key in ("start_ms", "end_ms"):
+                item[key] = max(0, item[key]-origin)
+    joins = [max(0, j-origin) for j in joins]
     timeline = [event("interpolation", b["start_ms"]/1000, **b) for b in bridges]
     timeline += [event("pcm_overlap", b["start_ms"]/1000, **b) for b in overlaps]
     timeline += [event("silence", b["start_ms"]/1000, **b) for b in mutes]
     timeline += [event("smoothed_join", t/1000) for t in joins]
     return {"archive": str(src), "timeline": sorted(timeline, key=lambda x: x["seconds"]),
-            "interpolations": bridges, "sample_rate": rate, "channels": channels, "file": dst.name, "bits": bits, "start_ms": times[0] // ms,
+            "interpolations": bridges, "sample_rate": rate, "channels": channels, "file": dst.name, "bits": bits, "start_ms": max(0, times[0] // ms - origin), "origin_ms": origin,
             "strict_rejected_frames": len(times)-len(clean),
             "undecodable_frames": len(set(times)-set(clean)-set(alt)),
             "retained_suspect_samples": kept, "mutes": mutes,

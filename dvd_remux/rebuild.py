@@ -59,13 +59,18 @@ def compare(paths, out=None):
                         anchors[i].add(min(3, sector * 4 * SIZE // min(sizes[0], sizes[i])))
                         if len(distinct[i]) < 8:
                             distinct[i].add(block)
-            if not unknown and base not in valid and len(valid) == 1:
+            partial = [i for i, block in enumerate(blocks) if 0 < len(block) < SIZE]
+            if not unknown and len(valid) == 1:
                 candidate, donors = next(iter(valid.items()))
-                if base and len(base) < SIZE and not candidate.startswith(base):
-                    raise RecoveryError("Truncated sector contradicts donor")
-                base = candidate
-                ranges(changes, sector, "copy from " + ",".join(map(str, donors)))
-                repaired += 1
+                conflicts = [i for i in partial if not candidate.startswith(blocks[i])]
+                if conflicts:
+                    ranges(changes, sector, "retain base: conflicting partial copies " +
+                           ",".join(map(str, conflicts)))
+                    unresolved += 1
+                elif base != candidate:
+                    base = candidate
+                    ranges(changes, sector, "copy from " + ",".join(map(str, donors)))
+                    repaired += 1
             elif unknown or len(valid) != 1:
                 ranges(changes, sector, "retain base: conflicting or no intact candidate")
                 unresolved += 1
@@ -79,6 +84,7 @@ def compare(paths, out=None):
             raise RecoveryError(f"Insufficient matching media across extraction {paths[i]}")
     return dict(files=[str(p) for p in paths], source_hashes=[h.hexdigest() for h in hashes],
                 repaired_sectors=repaired, unresolved_sectors=unresolved, ranges=changes,
+                extension_bytes=length-sizes[0], output_bytes=length,
                 output_sha256=target.hexdigest())
 
 
@@ -112,7 +118,7 @@ def main():
     folder.mkdir(exist_ok=True)
     report, manifest = dst.with_suffix(".report.json"), dst.with_suffix(".sha256")
     jobs = [(p, []) for p in (dst, report, manifest)]
-    preflight(jobs, False)
+    preflight(jobs, False, {dst: result["output_bytes"]})
     with staging(jobs) as (output, sidecar, receipt):
         with output.open("xb") as handle:
             actual = compare(paths, handle)

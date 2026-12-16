@@ -24,6 +24,7 @@ class Title:
     authored: dict = field(default_factory=dict)
     label: str = ""
     folder: Optional[Path] = None
+    excursions: list = field(default_factory=list)
 
     @property
     def url(self):

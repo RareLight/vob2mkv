@@ -7,10 +7,12 @@ from .analysis import RecoveryError
 from .discovery import digest
 
 
-def write_manifest(staged, destination, sources, products):
+def write_manifest(staged, destination, sources, products, required=()):
     entries = dict(sources)
     for actual, published in products:
         entries[published] = digest(actual, False).hex()
+    if set(required).difference(entries):
+        raise RecoveryError("Incomplete manifest coverage")
     with staged.open("x", encoding="utf8") as out:
         for path, sha in entries.items():
             rel = os.path.relpath(path.resolve(), destination.parent.resolve())

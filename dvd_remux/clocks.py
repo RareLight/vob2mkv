@@ -59,6 +59,7 @@ class ClockScan:
         self.previous = {}
         self.references = {}
         self.overlaps = {}
+        self.decode_only = {}
         self.jumps = defaultdict(list)
 
     def packet(self, idx, n, pts, dts, duration, flags):
@@ -69,8 +70,43 @@ class ClockScan:
         presentation = int(pts) if pts != "N/A" else None
         track = self.tracks[idx]
         if idx in self.previous:
-            packet, before, length, _ = self.previous[idx]
+            packet, before, length, old_pts = self.previous[idx]
+            # An intact presentation cadence can outlive a damaged run of
+            # DTS values. Correct decoding alone until the old clock resumes.
+            expected = before + length
+            active = self.decode_only.get(idx)
+            if active:
+                if packet != n-1 or not length or not step:
+                    raise RecoveryError(f"{self.label}: missing decode-clock anchor on stream {idx}")
+                if abs(now - expected) <= 1:
+                    del self.decode_only[idx]
+                elif (abs(now + active.ticks - expected) <= 1 and
+                      presentation is not None and presentation >= expected-1 and
+                      presentation-expected <= 16*step):
+                    now += active.ticks
+                    active.last = n
+                else:
+                    raise RecoveryError(f"{self.label}: ambiguous decode-clock repair on stream {idx}")
             delta = now - before
+            # In a reordered GOP, intact B pictures can present at the
+            # corrected decode time, and references can present later. Only
+            # use this evidence when the damaged DTS is off the reorder grid.
+            reordered = (track.get("has_b_frames") and presentation is not None and step
+                         and 0 <= presentation - expected <= 16*step
+                         and (presentation - expected) % step == 0
+                         and presentation - now > 3*step)
+            if (not active and track["codec_name"] == "mpeg2video" and
+                    -HZ <= delta <= 0 and step and length and packet == n-1 and
+                    presentation is not None and old_pts is not None and
+                    (reordered or (abs(presentation - old_pts - length) <= 1 and
+                                   abs(presentation - expected - step) <= 1))):
+                if track.get("time_base") != "1/90000":
+                    raise RecoveryError(f"{self.label}: uncertain decode time base")
+                fix = Correction(idx, "glitch", n, n, expected-now, dts_only=True)
+                self.decode_only[idx] = fix
+                self.title.clock_repairs.append(fix)
+                now = expected
+                delta = length
             prior = self.overlaps.pop(idx, None)
             if prior and n == packet + 1 and delta == length + prior.ticks:
                 # One bad timestamp, followed immediately by the original cadence.

@@ -6,11 +6,15 @@ import shutil
 import subprocess
 import sys
 import signal
+import sqlite3
+import tempfile
+
+from .evidence import spool, write_json
 
 from .authored import attach
 from .analysis import analyze, media, RecoveryError
 from .verification import inventory, verify
-from .discovery import discover, collection_files, digest
+from .discovery import Collection, discover, digest
 from .fixity import check_manifest, write_manifest
 from .diagnostics import decode, describe_errors
 from .indexes import audit, organize
@@ -30,8 +34,8 @@ def describe(titles, root, planned):
             print(f"  {s.get('id', '?')} {s['codec_type']} {s['codec_name']} {details}")
 
 
-def warn(notes, strict, decode_count=0):
-    for msg in console_messages(notes, decode_count):
+def warn(notes, strict):
+    for msg in console_messages(notes):
         print(f"Warning: {msg}", file=sys.stderr)
 
     if strict and notes:
@@ -47,10 +51,10 @@ def interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
-def write_report(path, args, audit_result, root, notes, paths=(), titles=(), results=()):
+def write_report(path, args, audit_result, root, notes, paths=(), titles=(), results=(), excluded=()):
     report = {
         "options": vars(args), "inputs": paths, "source_folder": root,
-        "index_audit": audit_result.report(),
+        "index_audit": audit_result.report(), "excluded": excluded,
         "skipped": [p for p in paths if not any(p in t.paths for t in titles)],
         "titles": [{"files": t.paths, "sector_scan": t.sectors, "completeness": t.accounting,
                     "authored": t.authored, "reason": t.reason, "duration": t.duration,
@@ -58,7 +62,9 @@ def write_report(path, args, audit_result, root, notes, paths=(), titles=(), res
                     "streams": media(t.info), "packets": t.packets} for t in titles],
         "outputs": results, "warnings": notes
     }
-    path.write_text(json.dumps(report, default=str, indent=2) + "\n", encoding="utf8")
+    with path.open("w", encoding="utf8") as fp:
+        write_json(fp, report)
+        fp.write("\n")
 
 
 def inspect_archive(path, report):
@@ -73,7 +79,7 @@ def inspect_archive(path, report):
     errors = decode(path, info)
     if initial != snapshot([path]):
         raise RecoveryError("Input changed during inspection")
-    warn(list(describe_errors(path, errors)), False, len(errors))
+    warn(list(describe_errors(path, errors)), False)
     if report:
         data = {"file": str(path), "decode_ok": not errors, "decode_errors": errors}
         with staging([(target, [])]) as staged:
@@ -85,6 +91,16 @@ def inspect_archive(path, report):
 
 
 def main(argv=None):
+    try:
+        with spool():
+            return run(argv)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"Error storing verification evidence: {exc}", file=sys.stderr)
+        print("Run summary — failed")
+        return 1
+
+
+def run(argv):
     parser = argparse.ArgumentParser(description="Remux VOBs and verify packet hashes and A/V timing")
     parser.add_argument("collection", nargs="?",
                         help="DVD collection (recursive, default: current folder) or MKV / SHA-256 manifest to check")
@@ -96,11 +112,11 @@ def main(argv=None):
     parser.add_argument("--force", action="store_true",
                         help="with --recover, accept reported packet or timing mismatches")
     parser.add_argument("--repair-clocks", action="store_true",
-                        help="repair internal timestamp glitches and shared clock resets")
+                        help="repair supported decode-clock glitches, overlaps and shared resets")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--strict", action="store_true", help="reject all recovery warnings")
+    mode.add_argument("--strict", action="store_true", help="stop on warnings, including source A/V drift")
     mode.add_argument("--recover", action="store_true",
-                      help="repair clocks, allow reported damage and split incompatible titles")
+                      help="repair clocks, retain reported decode/CRC damage and split incompatible titles")
     parser.add_argument("--split-titles", action="store_true", help="write one MKV per title")
     parser.add_argument("--chapters", action="store_true", help="import DVD chapters or mark title boundaries")
     parser.add_argument("--report", action="store_true",
@@ -136,12 +152,11 @@ def main(argv=None):
             raise RecoveryError(f"Expected a DVD folder: {root}")
         name = args.output or "output.mkv"
         args.output = destination(name, root)
-        def originals(folder):
-            return [p for p in collection_files(folder) if p.suffix.lower() in (".vob", ".ifo", ".bup")]
-        sources = originals(root)
-        vob_count = sum(p.suffix.lower() == ".vob" for p in sources)
-        initial = snapshot(sources)
-        result = audit(root)
+        original = Collection(root)
+        current = original
+        sources = list(original.files)
+        result = audit(root, original.files, args.include_menus)
+        original.check()
         print(f"Index audit: {result.status}")
         notes = []
         planned = {}
@@ -155,9 +170,10 @@ def main(argv=None):
                 organization(result, corrected)
                 return 0
             root = corrected
-            copies = originals(root)
-            sources.extend(copies)
-            initial.extend(snapshot(copies))
+            current = Collection(root)
+            if set(current.files) != {root / target for target in result.plan}:
+                raise RecoveryError("Unexpected files in organized collection")
+            sources.extend(current.files)
         elif result.status in ("misplaced", "unresolved", "inferred"):
             notes.extend(result.issues)
             if result.status == "misplaced":
@@ -167,7 +183,11 @@ def main(argv=None):
         for tool in ("ffmpeg", "ffprobe"):
             if not shutil.which(tool):
                 raise RecoveryError(f"Missing executable: {tool}")
-        paths = discover(root, args.include_menus, notes, planned)
+        paths = discover(root, args.include_menus, notes, planned, current.files)
+        selected = set(paths)
+        if corrected:
+            selected = {original.root / result.plan[p.relative_to(root)][0] for p in paths}
+        excluded = [p for p in original.files if p.suffix.lower() == ".vob" and p not in selected]
         titles = analyze(paths, notes, args.recover, root, planned)
         attach(titles, root, result, planned, notes)
         repair = args.recover or args.repair_clocks
@@ -180,13 +200,22 @@ def main(argv=None):
             destinations.append((output.with_suffix(".report.json"), []))
         manifest = output.with_suffix(".sha256")
         destinations.append((manifest, []))
-        preflight(destinations, args.dry_run)
+        # Timing ledgers and decoder logs grow with the recording. Fragmented
+        # damage adds one database entry per range at each processing stage.
+        scratch = Path(tempfile.gettempdir())
+        estimate = sum(p.stat().st_size for p in paths) // 50
+        preflight(destinations, args.dry_run, scratch=[(scratch, estimate)])
         before = len(notes)
         digests = [inventory(group, repair, notes) for _, group in jobs]
+        ranges = sum(len(f["ranges"]) for t in titles for f in t.sectors)
+        if ranges:
+            sizes = {output.with_suffix(".report.json"): ranges * 512} if args.report else {}
+            preflight(destinations, args.dry_run, sizes, [(scratch, estimate + ranges * 320)])
         describe(titles, root, planned)
         warn(notes[before:], args.strict)
         if args.dry_run:
-            remux_summary(result, corrected, paths, vob_count-len(paths), titles, jobs,
+            original.check()
+            remux_summary(result, corrected, paths, len(excluded), titles, jobs,
                           args.chapters, notes)
             return 0
         results = []
@@ -204,19 +233,21 @@ def main(argv=None):
                     if not any(p in t.paths for t in titles):
                         results[-1]["timeline"].append(dict(kind="skipped_source", seconds=None,
                                                             timestamp=None, file=str(p)))
-                warn(notes[before:], args.strict, len(results[-1]["decode_errors"]))
+                warn(notes[before:], args.strict)
             if args.report:
-                write_report(staged[-2], args, result, root, notes, paths, titles, results)
+                write_report(staged[-2], args, result, root, notes, paths, titles, results, excluded)
             hashes = {Path(f["path"]): f["sha256"] for t in titles for f in t.sectors}
             baseline = {p: hashes.get(p) or digest(p, False).hex() for p in sources}
             baseline.update({r["path"]: r["sha256"] for r in results})
             write_manifest(staged[-1], manifest, baseline,
-                           [(staged[-2], destinations[-2][0])] if args.report else [])
-            if initial != snapshot(sources):
-                raise RecoveryError("Input changed during conversion")
+                           [(staged[-2], destinations[-2][0])] if args.report else [],
+                           required=[*paths, *(p for p, _ in destinations[:-1])])
+            original.check()
+            if current is not original:
+                current.check()
         for dest, _ in destinations:
             print(f"Created {dest}")
-        remux_summary(result, corrected, paths, vob_count-len(paths), titles, jobs,
+        remux_summary(result, corrected, paths, len(excluded), titles, jobs,
                       args.chapters, notes, results)
         return 0
     except KeyboardInterrupt:

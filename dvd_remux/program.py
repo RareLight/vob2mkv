@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from .analysis import RecoveryError
-from .authored import load_index, require
+from .authored import linear_playback, load_index, require
 from .discovery import digest
 from .fixity import write_manifest
 from .indexes import audit, read_maps, SECTOR, DSI, u32
@@ -41,12 +41,12 @@ def choose(cells, angle):
 
 
 def extents(chain, angle, addresses, read):
-    require(chain["sequential"])
+    selected_cells = list(choose(chain["cells"], angle))
+    if not linear_playback(chain, [cell for _, cell in selected_cells]):
+        raise RecoveryError("Interactive or nonsequential program requires DVD playback")
     plan = []
-    for ordinal, cell in choose(chain["cells"], angle):
+    for ordinal, cell in selected_cells:
         start, end = cell["first"], cell["last"]+1
-        if cell["command"] or cell["still"]:
-            raise RecoveryError("A cell command or still requires interactive DVD playback")
         if not cell["interleaved"]:
             require(start in addresses and end in addresses)
             plan.append((ordinal+1, start, end))
@@ -119,7 +119,7 @@ def extract(root, number, angle, dry):
         receipt = folder / "program.sha256"
         sidecar = folder / "program.json"
         jobs = [(p, []) for p in (dst, sidecar, receipt)]
-        preflight(jobs, False)
+        preflight(jobs, False, {dst: total * SECTOR})
         with staging(jobs) as (output, report, manifest):
             expected = hashlib.sha256()
             with output.open("xb") as out:

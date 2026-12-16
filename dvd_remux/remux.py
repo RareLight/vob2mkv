@@ -34,17 +34,28 @@ def jobs_for(titles, output, split, recover, notes, beside_sources=False):
     return [(output, titles)]
 
 
-def preflight(jobs, dry):
+def preflight(jobs, dry, estimates=None, scratch=()):
+    """Group concurrent staged outputs and temporary data by filesystem."""
     volumes = {}
-    for output, titles in jobs:
-        parent = output.parent
-        # A dry run can preview split files in a yet-to-be-created organized tree.
+    estimates = estimates or {}
+
+    def include(parent, size):
         if dry:
             while not parent.exists() and parent != parent.parent:
                 parent = parent.parent
         device = parent.stat().st_dev
-        parent, size = volumes.get(device, (parent, 0))
-        volumes[device] = parent, size + sum(p.stat().st_size for t in titles for p in t.paths)
+        directory, total = volumes.get(device, (parent, 0))
+        volumes[device] = directory, total + size
+
+    for parent, size in scratch:
+        include(parent, size)
+    for output, titles in jobs:
+        size = estimates.get(output, 0)
+        if titles:
+            size = sum(p.stat().st_size for t in titles for p in t.paths)
+        if size is None:
+            print(f"Output size unknown for {output}. Check free space during conversion.")
+        include(output.parent, size or 0)
         print(f"Destination: {output}")
         if os.path.lexists(output):
             if not dry:
@@ -53,7 +64,8 @@ def preflight(jobs, dry):
     for parent, size in volumes.values():
         required = size + max(size // 50, 1024 * 1024)
         free = shutil.disk_usage(parent).free
-        print(f"Estimated space with reserve: {required:,} bytes, available: {free:,}")
+        description = "Estimated space with reserve" if size else "Minimum reserve only"
+        print(f"{description} on {parent}: {required:,} bytes, available: {free:,}")
         if free < required:
             raise RecoveryError(f"Insufficient space for estimated output and reserve on {parent}")
 

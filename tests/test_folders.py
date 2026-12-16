@@ -283,7 +283,7 @@ class FolderTests(unittest.TestCase):
     def test_video_concealment_verifies_frames_and_preserves_archive(self):
         path = self.create()
         src = self.root/"archive.mkv"
-        subprocess.run(["ffmpeg","-v","error","-i",str(path),"-c","copy",str(src)],check=True)
+        subprocess.run(["ffmpeg","-v","error","-i",str(path),"-c","copy","-output_ts_offset","5",str(src)],check=True)
         packets = json.loads(subprocess.check_output([
             "ffprobe","-v","error","-show_packets","-select_streams","v","-of","json", str(src)]))
         v = packets["packets"][15]
@@ -297,6 +297,7 @@ class FolderTests(unittest.TestCase):
         result = json.loads((self.root/"archive.concealed.report.json").read_text())
         self.assertEqual(result["verified_frames"],50)
         self.assertEqual(result["timeline"][0]["replacement_frame"],14)
+        self.assertAlmostEqual(result["timeline"][0]["seconds"], float(v["pts_time"])-5, delta=.01)
         self.assertEqual(src.read_bytes(),data)
         check_manifest(self.root/"archive.concealed.sha256")
 

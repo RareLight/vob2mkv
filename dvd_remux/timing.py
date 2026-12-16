@@ -8,7 +8,7 @@ from .analysis import RecoveryError, media
 from .clocks import HZ, TAPER
 from .remux import playlist
 
-STAMP = struct.Struct("<d")
+STAMP = struct.Struct("<dd")
 # Independent millisecond rounding at two points plus 90 kHz tick rounding.
 TOLERANCE_MS = 1 + 2000 / HZ
 
@@ -38,6 +38,9 @@ class Timing:
         self.video = {i for i, s in enumerate(tracks) if s["codec_type"] == "video"}
         self.video_low = self.video_high = None
         self.complete = True
+        self.anchors = 0
+        self.anchor_low = self.anchor_high = None
+        self.intentional = 0.0
         self.files = [stack.enter_context(tempfile.SpooledTemporaryFile(max_size=1024**2))
                       for _ in tracks]
         # A second demux pass generates missing PTS (including B frames), using
@@ -66,7 +69,15 @@ class Timing:
                         pts = int(fields[1])
                         dts = int(fields[2]) if fields[2] != "N/A" else pts
                         stamp = expected_pts(pts, dts, n, changes[j, idx])
-                        self.files[i].write(STAMP.pack(stamp))
+                        # Compare untouched positions (including DTS-only edits)
+                        # directly to observed input PTS, independent of setts.
+                        # The concat probe has already applied title offsets.
+                        trusted = not any(not c.dts_only and (c.first <= n <= c.last or
+                                          c.reference == n) for c in changes[j, idx])
+                        raw = pts / HZ
+                        if not trusted:
+                            self.intentional = max(self.intentional, abs(stamp-raw)*1000)
+                        self.files[i].write(STAMP.pack(stamp, raw if trusted else float("nan")))
                         positions[idx] = (j + 1, 0) if n + 1 == titles[j].packets[i] else (j, n + 1)
                 except BaseException:
                     proc.kill()
@@ -83,7 +94,13 @@ class Timing:
             return
         if pts == "N/A":
             raise RecoveryError(f"Missing presentation timing on track {track}")
-        offset = (float(pts) - STAMP.unpack(raw)[0]) * 1000
+        target, anchor = STAMP.unpack(raw)
+        offset = (float(pts) - target) * 1000
+        if anchor == anchor:  # NaN marks an intentional presentation edit.
+            delta = (float(pts)-anchor)*1000
+            self.anchors += 1
+            self.anchor_low = delta if self.anchor_low is None else min(self.anchor_low, delta)
+            self.anchor_high = delta if self.anchor_high is None else max(self.anchor_high, delta)
         self.low = offset if self.low is None else min(self.low, offset)
         self.high = offset if self.high is None else max(self.high, offset)
         if track in self.video:
@@ -95,6 +112,9 @@ class Timing:
         if self.low is None or self.video_low is None:
             raise RecoveryError("Incomplete presentation timing comparison")
         return {"complete": self.complete and not any(f.read(1) for f in self.files),
+                "trusted_packets": self.anchors,
+                "anchor_error_ms": self.anchor_high-self.anchor_low if self.anchors else None,
+                "max_intentional_shift_ms": self.intentional,
                 "checked_packets": self.checked, "max_relative_error_ms": self.high - self.low,
                 "video_error_ms": self.video_high - self.video_low,
                 "tolerance_ms": TOLERANCE_MS}

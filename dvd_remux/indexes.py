@@ -121,11 +121,14 @@ def set_prefix(source, pair, parts, title_starts, problems):
     return home / ("VTS_" + min(numbers, default="01"))
 
 
-def audit(root):
+def audit(root, fileset=None, include_menus=False):
     indexes = defaultdict(list)
     files = []
-    for path in collection_files(root):
-        if path.name.upper().startswith("VIDEO_TS."):
+    managers = []
+    for path in collection_files(root) if fileset is None else fileset:
+        if path.name.upper() in ("VIDEO_TS.IFO", "VIDEO_TS.BUP", "VIDEO_TS.VOB"):
+            if include_menus and path.suffix.lower() == ".vob":
+                managers.append(path)
             continue
         rel = path.relative_to(root)
         suffix = path.suffix.lower()
@@ -259,6 +262,19 @@ def audit(root):
             expected = end
         if expected != m.end:
             problems.append(f"{label}: gap from sector {expected} to {m.end - 1}")
+    # Manager VOBs have no title-set map. Preserve only a unique, known
+    # disc home. Never guess where to move a manager from a scattered set.
+    if changes and not problems:
+        seen = set()
+        for path in managers:
+            rel = path.relative_to(root)
+            if rel.parent in seen:
+                raise RecoveryError(f"Duplicate manager VOBs in {rel.parent}")
+            seen.add(rel.parent)
+            homes = {dst.parent for dst, (src, _) in plan.items() if src.parent == rel.parent}
+            if homes != {rel.parent} or rel in plan:
+                raise RecoveryError(f"Cannot place requested manager {rel} unambiguously")
+            plan[rel] = (rel, digest(path, False))
     if problems:
         return Audit("unresolved", problems + changes, {}, findings)
     evidence = [f"{rel}: inferred index match, {len(gaps)} missing NAV blocks"
@@ -274,8 +290,9 @@ def organize(root, plan):
     if os.path.lexists(dest):
         print(f"{dest} already exists. No files copied.")
         return None
+    manager = any(p.name.upper() == "VIDEO_TS.VOB" for p in plan)
     print(f"Copy {len(plan)} files to {dest}. Originals stay unchanged. "
-          "VIDEO_TS manager files are excluded.")
+          + ("Requested manager VOBs included." if manager else "VIDEO_TS manager files are excluded."))
     try:
         confirmed = input("Reorganize files? (Y)es / (N)o [N] ").strip().lower() in ("y", "yes")
     except EOFError:
@@ -283,6 +300,9 @@ def organize(root, plan):
     if not confirmed:
         print("Cancelled. No files copied.")
         return
+    from .remux import preflight
+    size = sum((root / source).stat().st_size for source, _ in plan.values())
+    preflight([(dest, [])], False, {dest: size})
     with tempfile.TemporaryDirectory(dir=root, prefix=".dvd-copy-") as tmp:
         for name, (rel, expected) in plan.items():
             target = Path(tmp) / name

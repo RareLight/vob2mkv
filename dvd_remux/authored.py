@@ -118,6 +118,10 @@ def languages(chain, attrs, tracks):
     return result
 
 
+def linear_playback(chain, cells):
+    return chain["sequential"] and not any(c["command"] or c["still"] for c in cells)
+
+
 def attach(titles, root, audit, planned, notes):
     if audit.status == "unresolved":
         return
@@ -151,12 +155,12 @@ def attach(titles, root, audit, planned, notes):
         candidates = []
         for number, chain in enumerate(chains, 1):
             cells = chain["cells"]
-            if (chain["sequential"] and not any(c["block"] or c["interleaved"] for c in cells)
+            if (linear_playback(chain, cells) and not any(c["block"] or c["interleaved"] for c in cells)
                     and cells[0]["first"] == 0 and cells[-1]["last"]+1 == limit
                     and all(a["last"]+1 == b["first"] for a,b in zip(cells, cells[1:]))):
                 candidates.append((number, chain))
         if len(candidates) != 1:
-            notes.append(f"{title.label}: no unique linear program chain, review authored order")
+            notes.append(f"{title.label}: no unique non-interactive linear program chain, using title boundary")
             continue
         number, chain = candidates[0]
         markers = [x for x in meta["chapters"] if all(n == number for n,_ in x)]

@@ -1,6 +1,8 @@
 """Map source evidence to actual playback positions without retiming media."""
-from collections import Counter, defaultdict, deque
+from collections import Counter, deque
+import heapq
 
+from .evidence import Rows, rows
 from .analysis import media, seconds
 from .timing import expected_pts
 from .diagnostics import timestamp
@@ -12,24 +14,111 @@ def event(kind, seconds, **details):
                 timestamp=None if seconds is None else timestamp(round(seconds*1000)), **details)
 
 
+class Cadence:
+    """Sparse deviations from elapsed presentation time, in MPEG ticks."""
+
+    def __init__(self, video):
+        self.window = 16 if video else 0
+        self.buffer = []
+        self.elapsed = self.error = self.samples = 0
+        self.last = self.expected = None
+        self.changes = []
+        self.incomplete = False
+
+    def add(self, pts, step):
+        if pts == "N/A" or step == "N/A" or int(step) <= 0:
+            self.flush()
+            self.incomplete = True
+            self.expected = self.last = None
+            self.changes.append((self.elapsed, None))
+            if step != "N/A":
+                self.elapsed += int(step)
+            return
+        now = int(pts)
+        if self.last is not None and abs(now-self.last) > 90000:
+            self.flush()
+        self.last = now
+        heapq.heappush(self.buffer, (now, int(step)))
+        if len(self.buffer) > self.window:
+            self.observe()
+
+    def flush(self):
+        while self.buffer:
+            self.observe()
+
+    def observe(self):
+        now, step = heapq.heappop(self.buffer)
+        if self.expected is not None:
+            diff = now - self.expected
+            if abs(diff) > 90000:
+                self.changes.append((self.elapsed, None))
+            elif diff:
+                self.error += diff
+                self.changes.append((self.elapsed, self.error))
+            self.samples += 1
+        self.expected = now + step
+        self.elapsed += step
+
+
+def excursions(video, audio, track):
+    """Compare changes on the common elapsed clock. Ignore constant delay."""
+    end = min(video.elapsed, audio.elapsed)
+    values = [0, 0]
+    baseline = 0
+    start = None
+    peak = 0
+    confidence = "limited" if audio.incomplete or video.incomplete else "observed"
+    changes = heapq.merge(((t, 0, v) for t, v in video.changes),
+                          ((t, 1, v) for t, v in audio.changes), key=lambda x: x[0])
+    for t, side, value in changes:
+        if t >= end:
+            break
+        if value is not None:
+            values[side] = value
+        delta = abs(values[1] - values[0] - baseline)
+        if value is None or delta <= 1800:
+            if start is not None and t > start:
+                yield dict(track=track, peak_ms=round(peak/90, 3), start_ms=start/90,
+                           end_ms=t/90, confidence=confidence)
+            if value is None:
+                baseline = values[1] - values[0]
+            start, peak = None, 0
+        elif delta >= 7200 or start is not None:
+            if start is None:
+                start = t
+            peak = max(peak, delta)
+    if start is not None:
+        yield dict(track=track, peak_ms=round(peak/90, 3), start_ms=start/90,
+                   end_ms=end/90, confidence=confidence)
+
+
 class SourceReview:
     def __init__(self, title):
         self.title = title
         self.demux = Counter()
         self.last = {}
         self.residual = Counter()
-        self.pending = deque()
+        self.cadence = {}
+        self.steps = 0
         self.chapters = deque(title.authored.get("chapter_sectors", [])[1:])
         self.stamps = []
         missing = [e for e in title.events if e["kind"] == "missing_nav"]
-        title.events = [e for e in title.events if e["kind"] != "missing_nav"]
-        offset = 0
+        original = title.events
+        title.events = rows()
+        title.events.extend(e for e in original if e["kind"] != "missing_nav")
         title.sectors = [inspect(p) for p in title.paths]
-        for file in title.sectors:
-            ranges = file["ranges"] + [e for e in missing if e["file"] == file["path"]]
-            for item in sorted(ranges, key=lambda e: e["first_sector"]):
-                self.pending.append((offset + item["first_sector"] * SIZE, dict(
-                    item, file=file["path"], location="next media packet")))
+        self.pending = self.ranges(title.sectors, missing)
+        self.next_range = next(self.pending, None)
+
+    @staticmethod
+    def ranges(files, missing):
+        offset = 0
+        for file in files:
+            gaps = sorted((e for e in missing if e["file"] == file["path"]),
+                          key=lambda e: e["first_sector"])
+            for item in heapq.merge(file["ranges"], gaps, key=lambda e: e["first_sector"]):
+                yield offset + item["first_sector"] * SIZE, dict(
+                    item, file=file["path"], location="next media packet")
             offset += file["size"]
 
     def packet(self, stream, number, fields):
@@ -38,13 +127,17 @@ class SourceReview:
         self.demux[stream.get("id", str(idx))] += int(size)
         if stream["codec_type"] == "subtitle":
             return
+        if idx not in self.cadence:
+            self.cadence[idx] = Cadence(stream["codec_type"] == "video")
+        self.cadence[idx].add(fields[1], fields[3])
         if pos != "N/A":
             if (self.chapters and stream["codec_type"] == "video" and fields[1] != "N/A"
                     and self.chapters[0]*SIZE <= int(pos)):
                 self.chapters.popleft()
                 self.stamps.append((idx, number, int(fields[1]), int(fields[2]) if fields[2] != "N/A" else int(fields[1])))
-            while self.pending and self.pending[0][0] <= int(pos):
-                _, item = self.pending.popleft()
+            while self.next_range and self.next_range[0] <= int(pos):
+                _, item = self.next_range
+                self.next_range = next(self.pending, None)
                 self.title.events.append(dict(item, stream=idx, packet=number))
         if fields[2] == "N/A" or fields[3] == "N/A":
             self.last.pop(idx, None)
@@ -53,6 +146,7 @@ class SourceReview:
         if idx in self.last:
             diff = now - self.last[idx]
             if abs(diff) >= 1800:  # Flag at least 20 ms of unaccounted decode time.
+                self.steps += 1
                 self.title.events.append(dict(kind="source_clock_step", stream=idx,
                                               packet=number, change_ms=round(diff/90, 3)))
                 self.residual[idx] = 0
@@ -66,6 +160,8 @@ class SourceReview:
 
     def finish(self, notes):
         t = self.title
+        if self.next_range:
+            t.events.append(dict(self.next_range[1], location="no following packet"))
         t.events.extend(dict(item, location="no following packet") for _, item in self.pending)
         t.events.extend(dict(kind="clock_" + c.kind, stream=c.stream, packet=c.first,
                              shift_ms=round(c.ticks/90, 3), last_packet=c.last)
@@ -80,6 +176,22 @@ class SourceReview:
             else:
                 notes.append(f"{t.label}: unreliable chapter times, using title boundary")
         t.accounting = reconcile(t.sectors, self.demux)
+        for clock in self.cadence.values():
+            clock.flush()
+        tracks = media(t.info)
+        video = next((self.cadence[s["index"]] for s in tracks if s["codec_type"] == "video"), None)
+        complete = bool(video and video.samples and not video.incomplete)
+        for i, stream in enumerate(tracks):
+            if stream["codec_type"] == "audio" and video:
+                audio = self.cadence[stream["index"]]
+                complete &= bool(audio.samples and not audio.incomplete)
+                t.excursions.extend(excursions(video, audio, i))
+        t.accounting["cadence_complete"] = complete
+        t.accounting["clock_steps"] = self.steps
+        if t.excursions:
+            worst = max(t.excursions, key=lambda e: e["peak_ms"])
+            notes.append(f"{t.label}: {len(t.excursions)} A/V drift intervals, "
+                         f"peak {worst['peak_ms']:.1f} ms on track {worst['track']}")
         suspect = sum(len(f["ranges"]) for f in t.sectors)
         print(f"{t.label}: {suspect} suspect sector ranges, "
               f"{t.accounting['unparsed_bytes']} unparsed bytes")
@@ -89,18 +201,32 @@ class SourceReview:
 
 
 class Timeline:
-    def __init__(self, titles):
+    def __init__(self, titles, origin=0):
+        self.origin = origin
         self.titles = titles
-        self.points = defaultdict(list)
-        self.events = []
+        self.points = {}
+        self.events = rows(timeline=True)
         self.spans = {}
+        self.offset_warnings = 0
         self.pos = [[0, 0] for _ in media(titles[0].info)]
         for j, title in enumerate(titles):
-            for item in title.events:
-                if "packet" in item:
-                    self.points[j, item["stream"], item["packet"]].append(item)
-                else:
-                    self.events.append(event(seconds=None, title=j+1, **item))
+            items = self.ordered(title.events)
+            for stream in media(title.info):
+                idx = stream["index"]
+                it = items(idx)
+                self.points[j, idx] = it, next(it, None)
+            for item in items(-1):
+                self.events.append(event(seconds=None, title=j+1, **item))
+
+    @staticmethod
+    def ordered(data):
+        if isinstance(data, Rows):
+            return data.track
+
+        def items(idx):
+            return iter(sorted((e for e in data if (e["stream"] if "packet" in e else -1) == idx),
+                               key=lambda e: e.get("packet", 0)))
+        return items
 
     def check(self, track, pts, duration):
         j, n = self.pos[track]
@@ -108,8 +234,12 @@ class Timeline:
             return
         title = self.titles[j]
         idx = media(title.info)[track]["index"]
-        for item in self.points.pop((j, idx, n), []):
-            self.events.append(event(seconds=pts, title=j+1, track=track, **item))
+        pts -= self.origin
+        it, item = self.points[j, idx]
+        while item and item["packet"] == n:
+            self.events.append(event(seconds=max(0, pts), title=j+1, track=track, **item))
+            item = next(it, None)
+        self.points[j, idx] = it, item
         start, end = self.spans.get((j, track), (pts, pts))
         self.spans[j, track] = min(pts, start), max(end, pts + duration)
         self.pos[track] = [j+1, 0] if n+1 == title.packets[track] else [j, n+1]
@@ -117,14 +247,20 @@ class Timeline:
     def report(self, errors, aligned):
         sync = []
         if not aligned:
-            self.events = [event(seconds=None, title=j+1, **item)
-                           for j,t in enumerate(self.titles) for item in t.events]
+            self.events = rows(timeline=True)
+            self.events.extend(event(seconds=None, title=j+1, **item)
+                               for j,t in enumerate(self.titles) for item in t.events)
         else:
             for j, title in enumerate(self.titles):
                 tracks = media(title.info)
                 v = next(i for i,s in enumerate(tracks) if s["codec_type"] == "video")
                 start, end = self.spans[j, v]
                 self.events.append(event("title_start", start, title=j+1, file=title.label))
+                for e in title.excursions:
+                    first = max(0, start + e["start_ms"]/1000)
+                    self.events.append(event("sync_excursion", first, title=j+1,
+                        **dict(e, start_ms=round(first*1000, 3),
+                               end_ms=round(start*1000+e["end_ms"], 3))))
                 if j:
                     gap = round((start-self.spans[j-1, v][1])*1000, 3)
                     self.events.append(event("video_join", start, title=j+1, gap_ms=gap))
@@ -140,9 +276,12 @@ class Timeline:
                         self.events.append(event("audio_join", a, title=j+1, track=i, gap_ms=check["join_gap_ms"]))
                     sync.append(check)
                     if max(abs(first), abs(last), abs(last-first), abs(check.get("join_gap_ms",0))) >= 80:
+                        self.offset_warnings += 1
                         self.events.append(event("review_av_offset", a, **check))
         for error in errors:
             self.events.append(dict(error, kind="decode_error"))
+        if isinstance(self.events, Rows):
+            return self.events, sync
         return sorted(self.events, key=lambda e: (e["seconds"] is None, e["seconds"] or 0)), sync
 
 

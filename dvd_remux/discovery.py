@@ -57,12 +57,32 @@ def collection_files(root):
                 yield path
 
 
-def discover(root: Path, menus, notes, planned=None):
+class Collection:
+    """Freeze membership as well as file identities across audit and publication."""
+
+    def __init__(self, root):
+        self.root = root
+        self.files = self.scan()
+
+    def scan(self):
+        found = {}
+        for p in collection_files(self.root):
+            if p.suffix.lower() in (".vob", ".ifo", ".bup"):
+                st = p.stat()
+                found[p] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        return found
+
+    def check(self):
+        if self.files != self.scan():
+            raise RecoveryError(f"Input changed during conversion in {self.root}")
+
+
+def discover(root: Path, menus, notes, planned=None, files=None):
     root = root.absolute()
     paths = []
     numbers = defaultdict(list)
     planned = planned or {}
-    candidates = collection_files(root)
+    candidates = collection_files(root) if files is None else files
     if planned:
         # Same parent-first order as collection_files, without writing copies.
         def order(path):

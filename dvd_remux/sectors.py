@@ -2,6 +2,8 @@
 from collections import Counter
 import hashlib
 
+from .evidence import rows
+
 SIZE = 2048
 ZERO = bytes(SIZE)
 PACK = b"\x00\x00\x01\xba"
@@ -77,7 +79,8 @@ def parse(block):
 def inspect(path):
     sha = hashlib.sha256()
     totals = Counter()
-    ranges = []
+    ranges = rows()
+    current = None
     previous = None
     size = 0
     with path.open("rb") as src:
@@ -97,11 +100,15 @@ def inspect(path):
                         "unknown_packet" if "unknown" in result else None)
                 previous = block
                 if reason:
-                    if (ranges and ranges[-1]["kind"] == reason
-                            and ranges[-1]["last_sector"] + 1 == sector):
-                        ranges[-1]["last_sector"] = sector
+                    if (current and current["kind"] == reason
+                            and current["last_sector"] + 1 == sector):
+                        current["last_sector"] = sector
                     else:
-                        ranges.append(dict(kind=reason, first_sector=sector, last_sector=sector))
+                        if current:
+                            ranges.append(current)
+                        current = dict(kind=reason, first_sector=sector, last_sector=sector)
+    if current:
+        ranges.append(current)
     return dict(path=str(path), size=size, sha256=sha.hexdigest(),
                 bytes=dict(totals), ranges=ranges)
 

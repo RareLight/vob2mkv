@@ -7,8 +7,8 @@ import subprocess
 import sys
 import tempfile
 
-from .analysis import RecoveryError, seconds
-from .diagnostics import decode
+from .analysis import RecoveryError
+from .diagnostics import decode, origin_ms
 from .discovery import digest
 from .fixity import write_manifest
 from .remux import destination, preflight, staging
@@ -67,7 +67,7 @@ def convert(src, output, requested):
         raise RecoveryError("No matching, timestamped video decode errors")
     frames = pictures(src)
     positions = {pts: n for n,(pts,_) in enumerate(frames)}
-    origin = seconds(info, "start_time") or 0
+    origin = origin_ms(info) / 1000
     selected = {}
     for stamp in requested or candidates:
         error = candidates[stamp]
@@ -117,7 +117,7 @@ def main():
         parser.error("Use MKV paths")
     report, manifest = dst.with_suffix(".report.json"), dst.with_suffix(".sha256")
     jobs = [(p,[]) for p in (dst,report,manifest)]
-    preflight(jobs, False)
+    preflight(jobs, False, {dst: None})
     original = digest(src,False).hex()
     with staging(jobs) as (output,sidecar,receipt):
         result = convert(src,output,args.at)
