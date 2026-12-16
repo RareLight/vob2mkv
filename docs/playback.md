@@ -39,6 +39,13 @@ also conceal an error with nearby material. See [FFmpeg’s AC-3 decoder](https:
 Duration alone is a poor guide. A single abrupt step can make a click,
 while part of a 32 ms frame can preserve a consonant or a musical attack.
 
+The strict pass keeps usable frames even when most AC-3 frames fail
+their CRC check. The tolerant pass runs independently. The tool validates
+sample counts, frame timestamps and PCM file lengths before combining the
+passes. Failed processes, ambiguous alignment and a completely unusable
+tolerant pass stop conversion. Edit times use the same playback origin as
+the archive error list, including files with a nonzero starting timestamp.
+
 The tool uses a strict decode wherever available. For rejected frames it
 examines a more tolerant decode in windows of 192 samples (4 ms at 48 kHz).
 It compares peaks, energy and sample-to-sample differences in each channel

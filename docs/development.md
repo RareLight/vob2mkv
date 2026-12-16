@@ -2,14 +2,43 @@
 
 [Project overview](../README.md) · [Command reference](usage.md) · [Verification](verification.md)
 
+## Working on a change
+
+Start with the [contribution guide](../CONTRIBUTING.md) and check the
+[stabilization plan](stabilization-plan.md) for regression fixtures,
+measurements and remaining validation limits.
+Use the [release checklist](release.md) for candidate builds.
+
+Preserve the standard-library Python setup and the Python 3.9 compatibility
+floor. Keep media fixtures reproducible with FFmpeg or small byte sequences
+constructed in tests. Use `tempfile.TemporaryDirectory` for generated media.
+A test should never depend on an existing home video, a mounted drive or a
+particular checkout path.
+
+When changing verification, compare against a pristine reference as well as
+the proposed repair plan. Check default, strict and recovery behavior, and
+exercise forced recovery separately when relevant. Verify that the input
+bytes are unchanged and that unsupported cases fail with a useful message.
+Report automated measurements separately from listening and viewing results.
+
 ## Run the tests
 
 From the checkout, use the same Python and FFmpeg installation as the
 command line. No package installation or source recordings are needed.
 
 ```sh
+python3 scripts/check_project.py
 python3 -m unittest discover -v
 ```
+
+[Project checks](../scripts/check_project.py) exercise both launchers, compare
+help with the command reference, check local links and verify a disposable
+archive and manifest. The [CI workflow](../.github/workflows/ci.yml) runs from
+a checkout path containing spaces. It rejects skipped tests. A separate job runs
+`python3 scripts/check_resources.py`. Allow several GiB for temporary media,
+database pages and reports. The benchmark measures peak Python RSS in fresh
+processes. It excludes FFmpeg child processes and validates report order
+outside the measured process.
 
 For a narrower check, select a test module.
 
@@ -18,6 +47,7 @@ python3 -m unittest tests.test_indexes
 python3 -m unittest tests.test_recovery
 python3 -m unittest tests.test_folders
 python3 -m unittest tests.test_playback
+python3 -m unittest tests.test_stabilization
 ```
 
 Tests build synthetic navigation tables and generate short recordings with
@@ -36,7 +66,7 @@ the `setts` bitstream filter and `freezeframes` video filter.
 | Source inventory | [sectors](../dvd_remux/sectors.py), [clocks](../dvd_remux/clocks.py) | Inspect DVD packs and construct packet-level timestamp corrections. |
 | Assembly | [remux](../dvd_remux/remux.py) | Plan destinations, build FFmpeg input and chapter metadata, stage outputs and publish without overwriting. |
 | Verification | [verification](../dvd_remux/verification.py), [timing](../dvd_remux/timing.py), [diagnostics](../dvd_remux/diagnostics.py) | Verify stream content, compare presentation timestamps and locate decoder errors. |
-| Evidence | [review](../dvd_remux/review.py), [fixity](../dvd_remux/fixity.py) | Map findings onto the final timeline and write or check relative SHA-256 manifests. |
+| Evidence | [evidence](../dvd_remux/evidence.py), [review](../dvd_remux/review.py), [fixity](../dvd_remux/fixity.py) | Map findings onto the final timeline and write or check relative SHA-256 manifests. |
 | Optional recovery | [program](../dvd_remux/program.py), [rebuild](../dvd_remux/rebuild.py) | Extract a selected program or reconstruct damaged sectors from corresponding copies. |
 | Playback | [playback](../dvd_remux/playback.py), [conceal](../dvd_remux/conceal.py) | Make and verify separate audio or video derivatives. |
 

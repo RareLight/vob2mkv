@@ -13,10 +13,16 @@ files even when the disc, ISO image or DVD indexes are missing.
   content hashes, audio/video timing and decoding. The terminal summary
   distinguishes source damage from changes introduced during conversion.
 
+> **Pre-release** — Keep your originals. A verified copy can contain source
+> damage. Review warnings, listen around edits and check synchronization
+> at joins. See the [validation record and limits](docs/stabilization-plan.md).
+
 ## Install
 
 Use Python 3.9 or newer with `ffmpeg` and `ffprobe` on your PATH. The Python
-code uses only the standard library. The project is tested on macOS.
+code uses only the standard library. Use a full FFmpeg build with the codecs and filters listed in the
+[development guide](docs/development.md). See the [test matrix](docs/stabilization-plan.md)
+for the environments exercised.
 
 On macOS with Homebrew, install any missing dependencies.
 
@@ -85,3 +91,15 @@ originals and check playback around joins and reported timestamps.
 | Interpret results, locate a glitch or recheck a checksum manifest | [Verification and reports](docs/verification.md) |
 | Reduce audio glitches or hold a damaged picture in a separate copy | [Playback copies](docs/playback.md) |
 | Run tests or understand the implementation | [Development](docs/development.md) |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports and pull requests,
+the [development guide](docs/development.md) for tests and architecture,
+and the [changelog](CHANGELOG.md) for unreleased changes.
+
+## License
+
+vob2mkv is licensed under the [GNU Affero General Public License, version 3 only](LICENSE)
+(`AGPL-3.0-only`). This applies to the project's code and documentation.
+FFmpeg and FFprobe are separate tools distributed under their own licenses.

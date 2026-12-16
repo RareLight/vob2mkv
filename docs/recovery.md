@@ -59,7 +59,11 @@ and no competing map sharing a majority of the evidence. A match is labeled
 `inferred` in the audit and lists every missing address. Inference alone never
 triggers a copy. Review the proposed filenames before consenting to any change.
 When one index copy is usable it supplies both the new IFO and BUP. Unresolved index
-conflicts stop organization. The audit excludes disc-level `VIDEO_TS.*` files.
+conflicts stop organization. Disc-level `VIDEO_TS.IFO` and `VIDEO_TS.BUP` are excluded.
+With `--include-menus`, the app keeps `VIDEO_TS.VOB` in a verified disc
+folder and stops before copying if placement is ambiguous. Only exact
+manager names are special, ignoring capitalization. A file such as
+`VIDEO_TS.1.VOB` still needs a title-set match.
 It prepares title sets for remuxing and does not author a playable DVD.
 
 An IFO describes the cell boundaries and starting sectors of video object
@@ -91,7 +95,9 @@ or audio samples. Even a perfect packet hash match can include source damage.
 
 The scan looks at decode timestamps separately for each track. A jump of
 more than one second that quickly returns to the original cadence can be
-an isolated glitch. Only the affected packets are shifted. For short MPEG-2
+an isolated glitch. When presentation cadence survives a damaged decode clock, only
+the decode timestamps are corrected. An inconsistent return from a
+decode-only repair stops the operation, including with `--force`. For short MPEG-2
 video overlaps, the tool adjusts local frame spacing to return to the source
 clock. A sustained backward reset must agree across audio and video tracks.
 The tool applies a common offset and updates the duration for the next title
@@ -107,7 +113,9 @@ flagged packets for verification.
 With `--chapters`, a matched complete title set with a unique linear program
 chain can supply original chapter starts. The first timestamped video packet
 at or after each chapter sector places the marker on the repaired timeline.
-Missing, ambiguous or unusable data falls back to inferred titles. A shared
+A chain with stills, cell commands, interleaving or unsupported ordering
+cannot supply automatic markers. Missing, ambiguous or unusable data
+falls back to inferred titles. A shared
 track language is written when the IFO mappings agree. A common usable
 subtitle palette is embedded as VobSub private data and checked after muxing.
 Different palettes may require `--split-titles`.
@@ -150,6 +158,10 @@ matches in at least three of four quarters of the common span and no more than 1
 conflicting plausible sectors (one sector minimum tolerance). A bad sector
 or truncated tail is filled only from one uncontradicted structurally
 readable value. Conflicting plausible data stays unchanged and is reported.
+A surviving partial sector in any copy can veto a replacement if its
+prefix disagrees. The ledger lists donor indices in command order, starting
+with the base at zero. It reports the proposed size in `output_bytes` and
+bytes added beyond the base in `extension_bytes`.
 If a missing tail cannot be filled safely the operation stops. After a
 `yes` response the tool repeats the comparison and verifies a copy inside
 `.reconstructed` beside the base. Review the ledger, then assemble a separate

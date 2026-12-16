@@ -37,9 +37,9 @@ a vertical bar, carriage return or newline cannot be used for VOB concatenation.
 | `--chapters` | Import reliable DVD chapter starts, falling back to one marker per title. Requires known durations. |
 | `--split-titles` | Produce one numbered MKV per title. |
 | `--report` | Add a detailed JSON report. Verification, the terminal summary and the checksum manifest are automatic for remuxes. |
-| `--strict` | Stop on warnings, including duplicates, numbering gaps and uncertain timing. Incompatible with `--recover`. |
+| `--strict` | Stop on warnings, including duplicates, numbering gaps and detected A/V drift. Incompatible with `--recover`. |
 | `--repair-clocks` | Correct supported timestamp errors while retaining the usual rejection of decoding defects. |
-| `--recover` | Enable clock repair, skip unrecognizable inputs, split incompatible titles and allow reported decoding or duration defects. |
+| `--recover` | Enable clock repair, skip unrecognizable inputs, split incompatible titles and allow reported decoder, AC-3 CRC or duration defects. |
 | `--force` | With `--recover` only, accept reported packet count, hash or timing mismatches. The affected output is marked damaged. |
 | `--help` | Show the built-in command reference. |
 
@@ -83,7 +83,7 @@ that would prevent a real conversion.
 Reserve `--recover --force` for a last-resort copy. Verification still runs.
 Missing packets can invalidate later comparisons by packet number. The flag
 cannot bypass ambiguous clock repairs, an independent shift in intact video,
-a failed mux, a DVD PCM sample mismatch or an existing output.
+a failed mux or decoder scan, a DVD PCM sample mismatch or an existing output.
 
 ## Exit status
 
