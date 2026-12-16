@@ -185,11 +185,18 @@ class Media(unittest.TestCase):
     def test_split_and_recover_layouts(self):
         for i, sample in enumerate(self.samples):
             (self.root / f"part {i}.vob").write_bytes(sample)
+        # Encoder delay and final AC-3 padding vary across FFmpeg builds.
+        packets = 0
+        for source in self.root.glob("*.vob"):
+            counts = subprocess.check_output([
+                "ffprobe", "-v", "error", "-count_packets", "-show_entries",
+                "stream=nb_read_packets", "-of", "json", str(source)], text=True)
+            packets += sum(int(s["nb_read_packets"]) for s in json.loads(counts)["streams"])
         for name, flag in (("forced", "--split-titles"), ("recovered", "--recover")):
             log = self.run_cli(".", flag, name + ".mkv")
             self.assertIn("Run summary — 2 MKV files created", log)
             self.assertIn("Verification  2 passed, 0 damaged", log)
-            self.assertIn("618 packets, counts and SHA-256 matched", log)
+            self.assertIn(f"{packets} packets, counts and SHA-256 matched", log)
             for i in (1, 2):
                 info = probe(self.root / f"{name}.title-{i:02}.mkv")
                 self.assertEqual(len(info["streams"]), i + 1)

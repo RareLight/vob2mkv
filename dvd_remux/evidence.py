@@ -23,6 +23,9 @@ def spool():
 def session(db):
     token = _store.set(db)
     try:
+        # No data survives the run. Keep each write transaction small even
+        # on builds that defer dirty page eviction until commit.
+        db.execute("PRAGMA synchronous=OFF")
         db.execute("PRAGMA mmap_size=0")
         db.execute("PRAGMA cache_size=-1024")
         db.execute("PRAGMA cache_spill=256")
@@ -64,6 +67,8 @@ class Rows:
         self.db.execute("INSERT INTO evidence VALUES (?,?,?,?)",
                         (self.bucket, rank, stamp, json.dumps(item, default=str)))
         self.count += 1
+        if self.count % 1024 == 0:
+            self.db.commit()
 
     def extend(self, items):
         for item in items:

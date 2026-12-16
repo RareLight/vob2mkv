@@ -94,10 +94,16 @@ class Stability(unittest.TestCase):
         audio = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(self.src),
                                          "-map", "0:a", "-c", "copy", "-f", "ac3", "-"])
         data = bytearray(self.video)
-        size = len(audio)//126
+        sizes = subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+            "packet=size", "-of", "json", str(self.src)], text=True)
+        sizes = [int(p["size"]) for p in json.loads(sizes)["packets"]]
+        self.assertEqual(sum(sizes), len(audio))
         done = 0
-        for i in range(2, 126):
-            pos = data.find(audio[i*size:(i+1)*size])
+        offset = sum(sizes[:2])
+        for size in sizes[2:]:
+            pos = data.find(audio[offset:offset+size])
+            offset += size
             if pos >= 0:
                 data[pos+(size-1 if crc_only else size//2)] ^= 128
                 done += 1
