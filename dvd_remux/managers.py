@@ -2,10 +2,9 @@
 from collections import Counter, defaultdict
 
 from .analysis import RecoveryError
-from .authored import short, table
 from .discovery import digest
 from .placement import compare, manager_slots, title_profile, unique_assignment
-from .indexes import SECTOR, address_map, navigation, u32
+from .dvd_reader import short, table, SECTOR, address_map, navigation, u32
 from .shared import compatible as shared_manager_compatible
 
 

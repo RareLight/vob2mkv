@@ -3,8 +3,8 @@ from dataclasses import dataclass
 import struct
 from typing import Optional
 
-from .authored import parse, require, short, table
-from .indexes import SECTOR, u32
+from .authored import parse
+from .dvd_reader import short, table, require, SECTOR, u32
 
 
 @dataclass

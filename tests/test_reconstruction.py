@@ -76,3 +76,16 @@ class Reconstruction(unittest.TestCase):
         independent(root/"C")
         counts.append(len(snapshot(root)["offers"]))
         self.assertEqual(counts, [1, 0, 0])
+
+    def test_collect_keeps_both_paths(self):
+        from dvd_remux.indexes import collect_evidence
+        root = self.root
+        pair(root, "VTS_01_0", index(12, [0,3,6,9]))
+        (root/"other").mkdir()
+        (root/"VTS_01_0.BUP").rename(root/"other/VTS_01_0.BUP")
+        facts = collect_evidence(root)
+        self.assertEqual(len(facts.files), 2)
+        self.assertEqual(len(set(facts.digests.values())), 1)
+        self.assertFalse(hasattr(facts, "plan"))
+        (root/"bad.IFO").write_bytes(b"broken")
+        self.assertIn(Path("bad.IFO"), collect_evidence(root).invalid)

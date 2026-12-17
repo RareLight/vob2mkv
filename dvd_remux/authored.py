@@ -3,16 +3,7 @@ import struct
 from pathlib import Path
 
 from .analysis import media
-from .indexes import SECTOR, u32
-
-
-def short(data, offset):
-    return struct.unpack_from(">H", data, offset)[0]
-
-
-def require(ok):
-    if not ok:
-        raise ValueError("inconsistent DVD program tables")
+from .dvd_reader import SECTOR, u32, short, table, require
 
 
 def dvd_seconds(raw):
@@ -23,15 +14,6 @@ def dvd_seconds(raw):
     fps = 25 if rate == 1 else 30000/1001
     require(m < 60 and s < 60 and frames < fps)
     return 3600*h + 60*m + s + frames/fps
-
-
-def table(data, offset):
-    base = u32(data, offset)*SECTOR
-    require(base and base+8 <= len(data))
-    end = base + u32(data, base+4) + 1
-    count = short(data, base)
-    require(0 < count <= 999 and base+8 <= end <= len(data))
-    return data[base:end], count
 
 
 def pgc(data, limit):

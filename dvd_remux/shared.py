@@ -1,6 +1,5 @@
 """Conservative, static checks for one parent manager shared by simple DVDs."""
-from .authored import require, short, table
-from .indexes import SECTOR, u32
+from .dvd_reader import short, table, require, SECTOR, u32
 
 
 def menus(data, offset):

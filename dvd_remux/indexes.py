@@ -2,94 +2,17 @@
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
-import struct
 import tempfile
 
 from .analysis import RecoveryError
-from .discovery import collection_files, digest
+from .discovery import Collection, digest, natural
 
-SECTOR = 2048
-PCI = b"\0\0\1\xbf\x03\xd4\0"
-DSI = b"\0\0\1\xbf\x03\xfa\1"
-
-
-@dataclass(frozen=True)
-class Map:
-    prefix: Path
-    menu: bool
-    end: int
-    addresses: tuple
-
-
-def u32(data, offset):
-    return struct.unpack_from(">I", data, offset)[0]
-
-
-def read_maps(path, prefix):
-    # DVDVIDEO-VTS, VTSM/VTS_C_ADT and VTSM/VTS_VOBU_ADMAP.
-    if path.stat().st_size > 32 * 1024**2:
-        raise ValueError("oversized IFO")
-    data = path.read_bytes()
-    if not data.startswith(b"DVDVIDEO-VTS") or len(data) < SECTOR:
-        raise ValueError("bad VTS header")
-    maps = [entry for menu in (True, False)
-            if (entry := address_map(data, prefix, menu)) is not None]
-    return maps, hashlib.sha256(data).digest()
-
-
-def address_map(data, prefix, menu):
-    # VMGM and VTSM use the same menu cell and navigation table layout.
-    offset = 0xd8 if menu else 0xe0
-    cells = u32(data, offset) * SECTOR
-    table = u32(data, offset + 4) * SECTOR
-    if menu and not cells and not table:
-        return None
-    if not cells or not table or max(cells, table) + 8 > len(data):
-        raise ValueError("missing or out-of-range index table")
-    stop = cells + u32(data, cells + 4) + 1
-    size = u32(data, table) + 1
-    if (stop > len(data) or stop < cells + 20 or (stop - cells - 8) % 12 or
-            table + size > len(data) or size < 8 or size % 4):
-        raise ValueError("invalid index length")
-    end = 1 + max(u32(data, pos) for pos in range(cells + 16, stop, 12))
-    addresses = struct.unpack_from(f">{size // 4 - 1}I", data, table + 4)
-    if (addresses[0] or addresses[-1] >= end or
-            any(a >= b for a, b in zip(addresses, addresses[1:]))):
-        raise ValueError("inconsistent navigation addresses")
-    return Map(prefix, menu, end, addresses)
-
-
-def navigation(path, minimum=3):
-    # A real NAV sector carries the same absolute block number in PCI and DSI.
-    # Subtract its local sector number to identify the file's original start.
-    sha = hashlib.sha256()
-    offset = 0
-    blocks = []
-    with path.open("rb") as f:
-        for data in iter(lambda: f.read(1024**2), b""):
-            sha.update(data)
-            pos = data.find(PCI)
-            while pos >= 0:
-                sector = pos - 0x26
-                if (sector >= 0 and sector % SECTOR == 0 and sector + SECTOR <= len(data)
-                        and data[sector:sector+4] == b"\0\0\1\xba"
-                        and data[sector+1024:sector+1031] == DSI):
-                    lbn = u32(data, sector + 0x2D)
-                    if lbn == u32(data, sector + 0x40B):
-                        blocks.append(((offset + sector) // SECTOR, lbn))
-                pos = data.find(PCI, pos + 1)
-            offset += len(data)
-    if offset % SECTOR or len(blocks) < minimum:
-        raise ValueError("partial sector or too few NAV blocks")
-    start = blocks[0][1] - blocks[0][0]
-    if start < 0 or any(lbn - local != start for local, lbn in blocks):
-        raise ValueError("inconsistent block numbers")
-    return start, start + offset // SECTOR, tuple(b for _, b in blocks), sha.digest()
+from .dvd_reader import SECTOR, DSI, Map, u32, navigation, read_maps
+from .managers import place_titles, plan_managers
 
 
 @dataclass
@@ -132,13 +55,28 @@ def set_prefix(source, pair, parts, title_starts, problems):
     return home / ("VTS_" + min(numbers, default="01"))
 
 
-def audit(root, fileset=None, include_menus=False):
-    """Audit all DVD files. The legacy menu argument no longer limits copies."""
+@dataclass(frozen=True)
+class Evidence:
+    files: frozenset
+    digests: dict
+    invalid: dict
+    copies: dict
+    tables: dict
+    maps: tuple
+    vobs: tuple
+    managers: dict
+    problems: tuple
+    changes: tuple
+    coverage: dict
+
+
+def collect_evidence(root, fileset=None):
     indexes = defaultdict(list)
     files = []
     managers = defaultdict(dict)
     inventory = set()
-    for path in collection_files(root) if fileset is None else fileset:
+    identities = Collection(root).files if fileset is None else fileset
+    for path in sorted(identities, key=lambda p: tuple(natural(Path(n)) for n in p.relative_to(root).parts)):
         rel = path.relative_to(root)
         suffix = path.suffix.lower()
         if suffix not in (".ifo", ".bup", ".vob"):
@@ -157,7 +95,8 @@ def audit(root, fileset=None, include_menus=False):
     coverage = dict(source_files=len(inventory), covered_files=0, verified=False,
                     manager_files=sum(len(group) for group in managers.values()))
 
-    problems, plan, maps, findings = [], {}, [], []
+    problems, maps = [], []
+    invalid, digests = {}, {}
     changes = []
     # An IFO and its BUP may be in different folders. Keep the map keyed
     # by its source until NAV matches establish a destination for the set.
@@ -170,8 +109,10 @@ def audit(root, fileset=None, include_menus=False):
             try:
                 entries, sha = read_maps(root / rel, rel)
             except ValueError as exc:
+                invalid[rel] = str(exc)
                 changes.append(f"Invalid {rel} ({exc})")
                 continue
+            digests[rel] = sha
             valid.add(sha)
             copies[sha].append(rel)
             tables.setdefault(sha, entries)
@@ -186,11 +127,21 @@ def audit(root, fileset=None, include_menus=False):
     for stem, valid in conflicts:
         if any(len(copies[sha]) != 2 for sha in valid):
             problems.append(f"{stem}: conflicting indexes without matching backups")
-    from .managers import place_titles, plan_managers
+    return Evidence(frozenset(inventory), digests, invalid, copies, tables,
+                    tuple(maps), tuple(files), managers, tuple(problems), tuple(changes), coverage)
+
+
+def audit(root, fileset=None, include_menus=False):
+    """Audit all DVD files. The legacy menu argument no longer limits copies."""
+    evidence = collect_evidence(root, fileset)
+    inventory, files, managers = evidence.files, evidence.vobs, evidence.managers
+    copies, tables, maps = evidence.copies, evidence.tables, evidence.maps
+    problems, changes = list(evidence.problems), list(evidence.changes)
+    coverage, plan, findings = evidence.coverage.copy(), {}, []
     if not maps:
         records, warnings, _ = plan_managers(root, managers, {}, changes, problems)
         status = "unresolved" if problems else "unavailable"
-        if not indexes:
+        if not copies and not evidence.invalid:
             problems.append("No title-set IFO or BUP files")
         return Audit(status,
                      problems + changes, {}, [], managers=records, warnings=warnings,
