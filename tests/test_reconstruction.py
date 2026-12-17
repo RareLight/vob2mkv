@@ -75,7 +75,7 @@ class Reconstruction(unittest.TestCase):
         counts.append(len(snapshot(root)["offers"]))
         independent(root/"C")
         counts.append(len(snapshot(root)["offers"]))
-        self.assertEqual(counts, [1, 0, 0])
+        self.assertEqual(counts, [1, 1, 1])
 
     def test_collect_keeps_both_paths(self):
         from dvd_remux.indexes import collect_evidence
@@ -155,3 +155,47 @@ class Reconstruction(unittest.TestCase):
                 with self.assertRaises(RecoveryError):
                     validate_plan(result, replace(plan, actions=tuple(bad)))
             copyfile.assert_not_called()
+
+    def test_two_independent_offers(self):
+        from unittest.mock import patch
+        from dvd_remux.cli import choose_sharing
+        shared_pair(self.root/"One")
+        shared_pair(self.root/"Two")
+        for folder, nav in (("A", [0, 1, 6, 10]), ("B", [0, 4, 6, 9])):
+            disc = self.root/"Two"/folder
+            pair(disc, "VTS_01_0", title(nav))
+            (disc/"part.VOB").write_bytes(part(0, 12, nav))
+        result = audit(self.root)
+        self.assertEqual(sum("shared_candidates" in r for r in result.managers), 2)
+        for answers in (["y","n"], ["n","y"], ["y","y"], ["",""], [EOFError,EOFError]):
+            with patch("builtins.input", side_effect=answers):
+                selection = choose_sharing(result, False)
+            self.assertEqual(len(selection.plan), 18 + 3*answers.count("y"))
+            self.assertEqual(len(selection.organization["missing_manager_folders"]),
+                             4 - 2*answers.count("y"))
+            self.assertEqual(len(result.plan), 18)
+
+    def test_no_cherry_picking_recipients(self):
+        shared_pair(self.root)
+        disc = self.root/"C"
+        nav = [0, 4, 6, 11]
+        pair(disc, "VTS_01_0", title(nav, audio=b"de"))
+        (disc/"part.VOB").write_bytes(part(0, 12, nav))
+        self.assertFalse(snapshot(self.root)["offers"])
+        pair(disc, "VIDEO_TS", manager(title(nav, audio=b"de")))
+        self.assertEqual(len(snapshot(self.root)["offers"]), 1)
+        pair(disc, "VTS_01_0", title([0,2,6,9], audio=b"de"))
+        self.assertFalse(snapshot(self.root)["offers"])
+
+    def test_organized_collection_reaudit(self):
+        from dvd_remux.cli import choose_sharing
+        from dvd_remux.indexes import organize
+        from unittest.mock import patch
+        shared_pair(self.root)
+        with patch("builtins.input", return_value="yes"):
+            result = choose_sharing(audit(self.root), False)
+            dest = organize(self.root, result.plan)
+        again = audit(dest)
+        self.assertEqual(again.status, "passed", again.issues)
+        self.assertFalse(any(m.get("shared_candidates") for m in again.managers))
+        self.assertFalse((dest/"organized").exists())

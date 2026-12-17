@@ -295,6 +295,8 @@ def audit(root, fileset=None, include_menus=False):
         {prefix.parent for prefix in prefixes.values()} -
         {r["destination"] for r in records if "destination" in r and r.get("title_sets")})
     if problems:
+        for record in records:
+            record.pop("shared_candidates", None)
         return Audit("unresolved", problems + changes, {}, findings,
                      managers=records, warnings=warnings, organization=coverage, title_placement=placement)
 

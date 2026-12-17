@@ -3,7 +3,8 @@ from dataclasses import dataclass
 from collections import Counter, defaultdict
 
 from .analysis import RecoveryError
-from .discovery import digest
+from .discovery import digest, natural
+from pathlib import Path
 from .placement import compare, manager_slots, title_profile, unique_assignment
 from .dvd_reader import short, table, SECTOR, address_map, navigation, u32
 from .shared import compatible as shared_manager_compatible
@@ -92,10 +93,29 @@ def read_group(root, files):
     return hashes, valid, invalid
 
 
+def sharing_candidates(parent, groups, profiles, records):
+    """Exclude established local owners. Any other overlapping claim blocks sharing."""
+    recipients = []
+    for home in profiles:
+        if parent not in home.parents:
+            continue
+        if home in groups:
+            local = records[home]
+            if (local["status"] in ("matched", "ambiguous") and local.get("destination") == home
+                    and not local["invalid"] and not local["rebuilt"]):
+                continue
+            return []
+        if any(other != parent and other in home.parents for other in groups):
+            return []
+        recipients.append(home)
+    return sorted(recipients, key=lambda p: tuple(natural(Path(part)) for part in p.parts))
+
+
 def decide_managers(root, groups, profiles, title_sources, exact, changed):
     """Return assignments without altering source groups or any copy plan."""
     groups = pair_split_indexes(root, groups, profiles)
     actions, changes, problems = [], [], []
+    loose = []
     records, warnings = [], []
     repairs = 0
     for folder, files in groups.items():
@@ -156,15 +176,8 @@ def decide_managers(root, groups, profiles, title_sources, exact, changed):
                 if home != folder and "VOB" in files:
                     problems.append(f"{folder}: cannot relocate an unreferenced manager menu")
                     continue
-            if (record["status"] == "unassigned" and len(groups) == 1 and len(profiles) > 1
-                    and exact and not problems and len(valid) == 2
-                    and set(slots) == {1} and set(slots[1].titles) == {1}
-                    and slots[1].attributes is not None and all(matches.values())
-                    and all(p.parent == folder and profile[1].programs for p, profile in profiles.items())
-                    and shared_manager_compatible(root, files, menu, profiles, title_sources)):
-                record["shared_candidates"] = sorted(profiles)
-            elif profiles and home not in profiles:
-                warnings.append(f"{folder}: VIDEO_TS files unassigned, preserving their original location")
+            if profiles and home not in profiles:
+                loose.append((record, slots, menu, matches, len(valid)))
         else:
             if profiles and folder not in profiles and (changed or changes) and set(files) == {"VOB"}:
                 raise RecoveryError(f"Cannot place manager {files['VOB']} unambiguously")
@@ -187,6 +200,22 @@ def decide_managers(root, groups, profiles, title_sources, exact, changed):
             else:
                 continue
             actions.append((target, files[source_ext], hashes[source_ext]))
+    by_folder = {r["folder"]: r for r in records}
+    for record, slots, menu, matches, valid_count in loose:
+        folder = record["folder"]
+        homes = sharing_candidates(folder, groups, profiles, by_folder)
+        if (record["status"] == "unassigned" and len(homes) >= 2
+                and exact and not problems and valid_count == 2
+                and set(slots) == {1} and set(slots[1].titles) == {1}
+                and slots[1].attributes is not None
+                and all(matches[p] and profiles[p][1].programs for p in homes)
+                and shared_manager_compatible(root, groups[folder], menu, homes, title_sources)):
+            record["shared_candidates"] = homes
+        else:
+            warnings.append(f"{folder}: VIDEO_TS files unassigned, preserving their original location")
+    if problems:
+        for record in records:
+            record.pop("shared_candidates", None)
     return ManagerDecision(records, warnings, problems, changes, actions, repairs)
 
 
