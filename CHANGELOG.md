@@ -8,7 +8,14 @@
   consent for nested shared managers while checking the full collection.
 - Measure simultaneous A/V changes together and reject unsupported DVD
   PCM clock repairs in preview.
-- Match split MKVs to their collection reports for playback diagnostics.
+- Match split MKVs to verified collection reports after relocation. Stream
+  prior history with ijson and sort events on disk.
+- Record edited sample intervals and per-channel totals for listening copies.
+  Verify FLAC sample counts and copied subtitle content and timing.
+- Reject nonfinite packet timestamps and stop on missing decoders and
+  unclassified scan failures even during forced recovery.
+- Withhold ambiguous manager swaps when unrelated discs are present.
+  Report failed copy verification when the last inventory check fails.
 
 ### Initial implementation
 

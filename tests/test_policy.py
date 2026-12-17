@@ -30,6 +30,20 @@ class Policy(unittest.TestCase):
             with patch("subprocess.run", side_effect=fail), self.assertRaises(RecoveryError):
                 diagnostics.decode(Path("bad.mkv"), {"streams": []})
 
+    def test_missing_decoder_or_unclassified_failure_with_diagnostics(self):
+        for message in (b"Decoder (codec ac3) not found for input stream #0:1",
+                        b"Failed to initialize output", b"Decoder unavailable",
+                        b"corrupt decoded frame\nError opening output file"):
+            for events in ([], [{"category": "audio_crc"}]):
+                def fail(*args, **kwargs):
+                    kwargs["stderr"].write(message)
+                    return subprocess.CompletedProcess([], 1)
+                with self.subTest(message=message, events=events), \
+                        patch("subprocess.run", side_effect=fail), \
+                        patch.object(diagnostics, "inspect_errors", return_value=events), \
+                        self.assertRaises(RecoveryError):
+                    diagnostics.decode(Path("bad.mkv"), {"streams": []})
+
     def test_mode_matrix(self):
         from dvd_remux.findings import Finding, decide
         advisory = Finding("source_drift", "review")

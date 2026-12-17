@@ -1,10 +1,10 @@
 """Disc-level DVD Video Manager evidence, independent of MKV track selection."""
 from dataclasses import dataclass
 from collections import Counter, defaultdict
+from pathlib import Path
 
 from .analysis import RecoveryError
 from .discovery import digest, natural
-from pathlib import Path
 from .placement import compare, manager_slots, title_profile, unique_assignment
 from .dvd_reader import short, table, SECTOR, address_map, navigation, u32
 from .shared import compatible as shared_manager_compatible
@@ -111,6 +111,60 @@ def sharing_candidates(parent, groups, profiles, records):
     return sorted(recipients, key=lambda p: tuple(natural(Path(part)) for part in p.parts))
 
 
+def manager_home(folder, profiles, matches, record, problems, warnings):
+    """Keep viable local evidence. A move requires exactly one confirmed home."""
+    home = folder
+    candidates = [p for p, match in matches.items() if match is not False]
+    record["candidates"] = candidates
+    if profiles and not candidates:
+        record["status"] = "conflict"
+        problems.append(f"{folder}: VIDEO_TS title references disagree with the title sets")
+        return None
+    if not profiles:
+        record["status"] = "unassigned"
+    elif folder not in candidates:
+        # Only loose managers can move. A conflicting local title group
+        # might itself be misplaced, even if just one other group matches.
+        if folder in profiles:
+            record["status"] = "conflict"
+            problems.append(f"{folder}: cannot place conflicting VIDEO_TS files unambiguously")
+            return None
+        if len(candidates) == 1 and matches[candidates[0]]:
+            home = candidates[0]
+        else:
+            record["status"] = "unassigned"
+    checked = bool(matches.get(home))
+    if checked:
+        record["status"] = "matched"
+        if len(candidates) > 1:
+            record["status"] = "ambiguous"
+            warnings.append(f"{folder}: multiple compatible discs, keeping VIDEO_TS files in place")
+    elif home in profiles:
+        warnings.append(f"{folder}: cannot confirm manager chapters against the title sets")
+    return home
+
+
+def check_manager_menu(root, files, menu, hashes, home, record, problems, warnings):
+    folder = record["folder"]
+    if menu and "VOB" in files:
+        try:
+            start, end, blocks, sha = navigation(root/files["VOB"], minimum=1)
+            if (start, end, blocks) != (0, menu.end, menu.addresses) or sha != hashes["VOB"]:
+                raise ValueError("menu length or navigation addresses disagree")
+            record["menu_verified"] = True
+        except ValueError as exc:
+            record["status"] = "conflict"
+            problems.append(f"{files['VOB']}: manager menu conflict ({exc})")
+            return False
+    elif bool(menu) != ("VOB" in files):
+        record["status"] = "incomplete"
+        warnings.append(f"{folder}: missing or unreferenced VIDEO_TS.VOB")
+        if home != folder and "VOB" in files:
+            problems.append(f"{folder}: cannot relocate an unreferenced manager menu")
+            return False
+    return True
+
+
 def decide_managers(root, groups, profiles, title_sources, exact, changed):
     """Return assignments without altering source groups or any copy plan."""
     groups = pair_split_indexes(root, groups, profiles)
@@ -135,47 +189,12 @@ def decide_managers(root, groups, profiles, title_sources, exact, changed):
             record.update(title_sets=len(slots), titles=sum(len(s.titles) for s in slots.values()),
                           menu_expected=bool(menu))
             matches = {p: compare_titles(profile, slots) for p, profile in profiles.items()}
-            candidates = [p for p, match in matches.items() if match is not False]
-            record["candidates"] = candidates
-            if profiles and not candidates:
-                record["status"] = "conflict"
-                problems.append(f"{folder}: VIDEO_TS title references disagree with the title sets")
+            home = manager_home(folder, profiles, matches, record, problems, warnings)
+            if home is None:
                 continue
-            if not profiles:
-                record["status"] = "unassigned"
-            elif folder not in candidates:
-                if len(candidates) == 1 and matches[candidates[0]]:
-                    home = candidates[0]
-                elif folder in profiles:
-                    record["status"] = "conflict"
-                    problems.append(f"{folder}: cannot place conflicting VIDEO_TS files unambiguously")
-                    continue
-                else:
-                    record["status"] = "unassigned"
             checked = bool(matches.get(home))
-            if checked:
-                record["status"] = "matched"
-                if len(candidates) > 1:
-                    record["status"] = "ambiguous"
-                    warnings.append(f"{folder}: multiple compatible discs, keeping VIDEO_TS files in place")
-            elif home in profiles:
-                warnings.append(f"{folder}: cannot confirm manager chapters against the title sets")
-            if menu and "VOB" in files:
-                try:
-                    start, end, blocks, sha = navigation(root/files["VOB"], minimum=1)
-                    if (start, end, blocks) != (0, menu.end, menu.addresses) or sha != hashes["VOB"]:
-                        raise ValueError("menu length or navigation addresses disagree")
-                    record["menu_verified"] = True
-                except ValueError as exc:
-                    record["status"] = "conflict"
-                    problems.append(f"{files['VOB']}: manager menu conflict ({exc})")
-                    continue
-            elif bool(menu) != ("VOB" in files):
-                record["status"] = "incomplete"
-                warnings.append(f"{folder}: missing or unreferenced VIDEO_TS.VOB")
-                if home != folder and "VOB" in files:
-                    problems.append(f"{folder}: cannot relocate an unreferenced manager menu")
-                    continue
+            if not check_manager_menu(root, files, menu, hashes, home, record, problems, warnings):
+                continue
             if profiles and home not in profiles:
                 loose.append((record, slots, menu, matches, len(valid)))
         else:
@@ -213,9 +232,6 @@ def decide_managers(root, groups, profiles, title_sources, exact, changed):
             record["shared_candidates"] = homes
         else:
             warnings.append(f"{folder}: VIDEO_TS files unassigned, preserving their original location")
-    if problems:
-        for record in records:
-            record.pop("shared_candidates", None)
     return ManagerDecision(records, warnings, problems, changes, actions, repairs)
 
 

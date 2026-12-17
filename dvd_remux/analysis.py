@@ -1,5 +1,6 @@
 """FFprobe metadata for local MPEG program streams."""
 import json
+import math
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +44,12 @@ def concat_url(paths):
 
 def seconds(info, key) -> Optional[float]:
     value = info.get("format", {}).get(key)
-    return None if value in (None, "N/A") else float(value)
+    if value in (None, "N/A"):
+        return None
+    stamp = float(value)
+    if not math.isfinite(stamp):
+        raise RecoveryError(f"Invalid {key} in media probe")
+    return stamp
 
 
 def probe(paths):
@@ -200,7 +206,11 @@ def packets(lines, info, label, output):
                 raise ValueError
             for value in fields[1:4]:
                 if value != "N/A":
-                    float(value) if output else int(value)
+                    if output:
+                        if not math.isfinite(float(value)):
+                            raise ValueError
+                    else:
+                        int(value)
             if not output:
                 int(fields[4])
                 if fields[5] != "N/A":

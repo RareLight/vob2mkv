@@ -147,6 +147,20 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(result.status, "unresolved")
         self.assertFalse(result.plan)
 
+        # An extra title or an unreadable manager prevents a balanced
+        # slot assignment. Neither is evidence about which pair moved.
+        third = self.root/"C"
+        nav = [0, 4, 6, 10]
+        pair(third, "VTS_01_0", title(nav, audio=b"de"))
+        (third/"VTS_01_1.VOB").write_bytes(part(0, 12, nav))
+        for malformed in (False, True):
+            with self.subTest(malformed=malformed):
+                if malformed:
+                    pair(third, "VIDEO_TS", b"invalid")
+                result = audit(self.root)
+                self.assertEqual(result.status, "unresolved")
+                self.assertFalse(result.plan)
+
     def test_loose_pile_can_be_split_between_manager_folders(self):
         self.mixed(title(self.left), title(self.right, chapters=1))
         loose = self.root/"loose"

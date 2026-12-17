@@ -136,6 +136,7 @@ def execute_archive(plan, original, current, result, args, notes):
             results.append(verify(path, group, args.chapters, expected, args.recover,
                                   notes, force=args.force))
             results[-1]["path"] = dest
+            results[-1]["relative_path"] = str(dest.relative_to(manifest.parent))
             results[-1]["sha256"] = digest(path, False).hex()
             results[-1]["source_bytes_reconciled"] = all(t.accounting["reconciled"] for t in group)
             for p in paths:
@@ -157,7 +158,11 @@ def execute_archive(plan, original, current, result, args, notes):
         write_manifest(staged[-1], manifest, baseline,
                        [(staged[-2], destinations[-2][0])] if args.report else [],
                        required=[*sources, *paths, *(p for p, _ in destinations[:-1])])
-        original.check()
-        if current is not original:
-            current.check()
+        try:
+            original.check()
+            if current is not original:
+                current.check()
+        except (OSError, RecoveryError):
+            result.organization["verified"] = False
+            raise
     return results

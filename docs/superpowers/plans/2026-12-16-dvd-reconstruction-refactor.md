@@ -2,10 +2,10 @@
 
 [Development](../../development.md) · [Recovery](../../recovery.md) · [Verification](../../verification.md) · [Playback](../../playback.md) · [Release checks](../../release.md)
 
-**Status** — Proposed against `f9cf1c4` on 2026-12-16. Planning only.
-This document incorporates the earlier eight DVD tasks and both complexity
-reviews. It retains its original filename so existing links continue to work.
-All unchecked items describe future implementation or validation.
+**Status** — Implementation and qualification against `f9cf1c4`, 2026-12-16.
+See [stage results and remaining validation](../../implementation-checks.md).
+The original task checklists below describe the agreed scope. Use the
+stage record for outcomes and exceptions. Manual playback review remains open.
 
 **Goal** — Give users a trustworthy preview, preserve every recoverable source
 and distinguish existing damage, planned edits, observed output changes and
@@ -17,7 +17,7 @@ independently. Use the same results for the terminal, optional report and
 publication decision. Keep format-specific algorithms local to their domain.
 
 **Stack** — Python 3.9+, standard library including SQLite, `unittest`,
-FFmpeg and FFprobe. Current contracts are defined by the
+FFmpeg and FFprobe. Stage G adds ijson for report inheritance. Current contracts are defined by the
 [command reference](../../usage.md), [index audit](../../recovery.md#check-for-mixed-or-misnamed-vobs),
 [verification guide](../../verification.md) and [playback guide](../../playback.md).
 New types, functions and test names in this plan are proposed interfaces.

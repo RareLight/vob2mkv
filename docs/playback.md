@@ -61,6 +61,22 @@ The tool smooths sharp joins and keeps all channels on one timeline.
 A cymbal strike may resemble noise and some artifacts can escape detection.
 Listen around the edits listed in the report.
 
+### Reading the edit record
+
+`sample_edits` describes the action, reason and affected channels for each
+repair. Sample positions start at zero at the first prepared audio sample.
+Each interval includes `start` and excludes `end`. Divide by `sample_rate`
+to get seconds relative to that first sample. Channels are numbered from zero.
+`edited_samples` counts a position once even if two edits overlap.
+`edited_samples_by_channel` gives the same measure separately for each channel.
+`local_edit_count` counts local timeline events before adding archive history.
+One timeline event can include several actions such as a mute and two fades.
+
+The edit record describes changes to aligned floating-point samples before
+quantization. The FLAC check compares the decoded file with the prepared
+integer samples at the selected bit depth, including dither at 16 bits.
+The subtitle check compares packet contents, timing and codec initialization data.
+
 ### Choosing a bit depth
 
 The playback tool defaults to dithered 16-bit FLAC for a smaller listening

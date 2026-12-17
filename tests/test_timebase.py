@@ -33,6 +33,9 @@ class TimeTests(unittest.TestCase):
             with self.assertRaises(RecoveryError):
                 list(packets([bad], info, "test", False))
 
+        with self.assertRaises(RecoveryError):
+            list(packets(["3|NaN|1|1|"+sha], info, "test", True))
+
     def test_clock_plan_replay(self):
         from dvd_remux.clocks import ClockScan
         streams = [dict(index=2, codec_type="video", codec_name="mpeg2video",

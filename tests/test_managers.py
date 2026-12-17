@@ -215,9 +215,34 @@ class ManagerTests(unittest.TestCase):
             return folder
 
         with patch.object(cli, "organize", tamper), patch("builtins.input", return_value="yes"), \
-                redirect_stdout(StringIO()), redirect_stderr(StringIO()) as error:
+                redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as error:
             self.assertEqual(cli.main([str(self.root), "--report"]), 1)
         self.assertIn("original changed", error.getvalue())
+        self.assertNotIn("verified copies", output.getvalue())
+        self.assertIn("Copy verification failed", output.getvalue())
+        self.assertFalse((self.root/"output.mkv").exists())
+        self.assertFalse((self.root/"output.sha256").exists())
+        self.assertFalse((self.root/"output.report.json").exists())
+
+    def test_changed_copy_after_manifest_invalidates_summary(self):
+        from contextlib import redirect_stderr
+        from dvd_remux import cli, workflow
+
+        self.disc(self.root)
+        write_manifest = workflow.write_manifest
+
+        def change_menu(*args, **kwargs):
+            write_manifest(*args, **kwargs)
+            (self.dest/"VIDEO_TS.VOB").write_bytes(b"edited")
+
+        with patch.object(workflow, "write_manifest", change_menu), \
+                patch("builtins.input", return_value="yes"), \
+                redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as error:
+            self.assertEqual(cli.main([str(self.root), "--report"]), 1)
+        self.assertIn("Input changed", error.getvalue())
+        self.assertNotIn("Organization verified", output.getvalue())
+        self.assertNotIn("verified copies", output.getvalue())
+        self.assertIn("Copy verification failed", output.getvalue())
         self.assertFalse((self.root/"output.mkv").exists())
         self.assertFalse((self.root/"output.sha256").exists())
         self.assertFalse((self.root/"output.report.json").exists())

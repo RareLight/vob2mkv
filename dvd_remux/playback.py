@@ -18,6 +18,7 @@ from .summary import count
 
 from .audio_repair import align_frames, detect, edited_samples, prepare, RATE, FRAME
 
+
 def ffmpeg(*args):
     return ["ffmpeg", "-nostdin", "-n", "-v", "error", *map(str, args)]
 

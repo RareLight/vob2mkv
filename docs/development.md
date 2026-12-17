@@ -66,12 +66,12 @@ the `setts` bitstream filter and `freezeframes` video filter.
 | Invocation | [cli](../dvd_remux/cli.py), [workflow](../dvd_remux/workflow.py), [summary](../dvd_remux/summary.py) | Parse arguments, coordinate execution, print findings and optionally write JSON. |
 | File selection | [discovery](../dvd_remux/discovery.py), [DVD readers](../dvd_remux/dvd_reader.py), [indexes](../dvd_remux/indexes.py), [organization](../dvd_remux/organization.py), [managers](../dvd_remux/managers.py), [placement](../dvd_remux/placement.py), [shared managers](../dvd_remux/shared.py) | Traverse folders, identify duplicates, match navigation and manager evidence, and verify approved copies. |
 | Title planning | [analysis](../dvd_remux/analysis.py), [authored](../dvd_remux/authored.py) | Probe partial and joined streams, group titles and read bounded DVD metadata. |
-| Source inventory | [sectors](../dvd_remux/sectors.py), [clocks](../dvd_remux/clocks.py) | Inspect DVD packs and construct packet-level timestamp corrections. |
+| Source inventory | [sectors](../dvd_remux/sectors.py), [clocks](../dvd_remux/clocks.py), [timebase](../dvd_remux/timebase.py) | Inspect DVD packs and construct packet-level timestamp corrections. |
 | Assembly | [remux](../dvd_remux/remux.py) | Plan destinations, build FFmpeg input and chapter metadata, stage outputs and publish without overwriting. |
-| Verification | [verification](../dvd_remux/verification.py), [timing](../dvd_remux/timing.py), [diagnostics](../dvd_remux/diagnostics.py) | Verify stream content, compare presentation timestamps and locate decoder errors. |
+| Verification | [verification](../dvd_remux/verification.py), [timing](../dvd_remux/timing.py), [diagnostics](../dvd_remux/diagnostics.py), [findings](../dvd_remux/findings.py) | Verify stream content, compare presentation timestamps and locate decoder errors. |
 | Evidence | [evidence](../dvd_remux/evidence.py), [review](../dvd_remux/review.py), [fixity](../dvd_remux/fixity.py) | Map findings onto the final timeline and write or check relative SHA-256 manifests. |
 | Optional recovery | [program](../dvd_remux/program.py), [rebuild](../dvd_remux/rebuild.py) | Extract a selected program or reconstruct damaged sectors from corresponding copies. |
-| Playback | [playback](../dvd_remux/playback.py), [conceal](../dvd_remux/conceal.py) | Make and verify separate audio or video derivatives. |
+| Playback | [playback](../dvd_remux/playback.py), [audio repair](../dvd_remux/audio_repair.py), [conceal](../dvd_remux/conceal.py) | Make and verify separate audio or video derivatives. |
 
 The launcher `vob2mkv` is a relative symlink to [vob2mkv.py](../vob2mkv.py).
 Keep paths relative to the checkout or resolve them from the user's inputs.

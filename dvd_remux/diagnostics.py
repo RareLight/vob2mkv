@@ -104,17 +104,24 @@ def decode(path, info):
         error = log.read(2048).decode(errors="replace").strip()
     if not result.returncode and not error:
         return []
-    if result.returncode < 0 or any(x in error.lower() for x in (
-            "error opening", "option not found", "no space left", "input/output error",
+    detail = error.lower()
+    if result.returncode < 0 or any(x in detail for x in (
+            "error opening", "not found", "no space left", "input/output error",
             "permission denied", "unknown decoder", "unrecognized option")):
         raise RecoveryError(f"Decode check failed (exit {result.returncode}): {error}")
+    # A separate probe may find genuine damage even when this required
+    # scan failed to start. Classify the scan itself before using any events.
+    damage = any(x in detail for x in (
+        "error while decoding", "error decoding", "corrupt decoded frame",
+        "error processing packet in decoder", "error submitting packet to decoder",
+        "invalid data found when processing input", "crc mismatch"))
+    if not damage and ("non monoton" in detail or "non-monoton" in detail):
+        raise RecoveryError(f"Unverified decoder output timestamps: {error}")
+    if not damage:
+        raise RecoveryError(f"Unconfirmed decode failure (exit {result.returncode}): {error}")
     print(f"Scanning {path.name} for playback locations of decode errors", flush=True)
     events = inspect_errors(path, info)
     if not events:
-        if "non monoton" in error.lower() or "non-monoton" in error.lower():
-            raise RecoveryError(f"Unverified decoder output timestamps: {error}")
-        if not any(word in error.lower() for word in ("decoding", "decoder", "corrupt", "invalid data")):
-            raise RecoveryError(f"Unconfirmed decode failure (exit {result.returncode}): {error}")
         events.append({"stream_index": None, "type": "unknown", "codec": None, "category": "decoder",
                        "seconds": None, "timestamp": None,
                        "messages": [error or f"FFmpeg exit {result.returncode}"]})

@@ -35,6 +35,11 @@ class Stability(unittest.TestCase):
     def setUpClass(cls):
         fixtures.Media.setUpClass()
         cls.video = fixtures.Media.samples[0]
+        # The two clock-isolation tests require a presentation anchor on
+        # every picture. Variable packet packing can leave PTS to inference.
+        cls.clock_video = fixtures.Media.recording(
+            1, "-threads:v", "1", "-flags:v", "+bitexact", "-minrate", "6M",
+            "-maxrate", "6M", "-bufsize", "1835k")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -54,18 +59,22 @@ class Stability(unittest.TestCase):
         return json.loads((self.root / (name+".report.json")).read_text())
 
     def test_dts_only_run_keeps_pristine_presentation(self):
+        self.src.write_bytes(self.clock_video)
         self.run_app(".", "clean.mkv")
-        data = bytearray(self.video)
+        def stamps(path):
+            return subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                                            "packet=stream_index,pts", "-of", "csv=p=0", str(path)])
+        pristine = stamps(self.src)
+        self.assertNotIn(b"N/A", pristine)
+        data = bytearray(self.clock_video)
         headers = [m.start() for m in re.finditer(b"\x00\x00\x01\xe0", data)
                    if data[m.start()+7] & 192 == 192]
         self.assertGreaterEqual(len(headers), 90)
         for pos in headers[30:90]:
             shift(data, pos+14, -18000)
         self.src.write_bytes(data)
+        self.assertEqual(stamps(self.src), pristine)
         self.run_app("--recover", "--report")
-        def stamps(path):
-            return subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
-                                            "packet=stream_index,pts", "-of", "csv=p=0", str(path)])
         self.assertEqual(stamps(self.dst), stamps(self.root/"clean.mkv"))
         result = self.report()["outputs"][0]
         self.assertEqual(result["status"], "passed")
@@ -93,7 +102,7 @@ class Stability(unittest.TestCase):
 
     def test_drift_returns_to_original_offset(self):
         for step in (15, 22):
-            data = bytearray(self.video)
+            data = bytearray(self.clock_video)
             points = [m.start() for m in re.finditer(b"\x00\x00\x01\xbd", data)
                       if data[m.start()+7] & 128]
             for i, pos in enumerate(points):
@@ -143,6 +152,18 @@ class Stability(unittest.TestCase):
         self.assertEqual(sum(e["category"] == "audio_crc" for e in r["decode_errors"]), 10)
         self.assertIn("CRC", self.run_app("output.mkv", "--report"))
         self.assertFalse(json.loads((self.root/"output.errors.json").read_text())["decode_ok"])
+
+        subprocess.run([sys.executable, "-m", "dvd_remux.playback", str(self.dst)],
+                       check=True, capture_output=True)
+        listening = self.report("output.playback")
+        self.assertTrue(listening["pcm_verified"])
+        self.assertGreater(listening["retained_suspect_samples"], 0)
+        picture = subprocess.run([sys.executable, "-m", "dvd_remux.conceal", str(self.dst)],
+                                 text=True, capture_output=True)
+        self.assertNotEqual(picture.returncode, 0)
+        self.assertIn("No matching, timestamped video", picture.stderr)
+        self.assertFalse((self.root/"output.concealed.mkv").exists())
+        check_manifest(self.root/"output.playback.sha256")
 
     def test_tolerant_pass_survives_high_error_rate(self):
         self.corrupt_audio(98, False)
@@ -255,6 +276,7 @@ class Stability(unittest.TestCase):
         self.run_app("--split-titles", "--recover", "--report")
         for output in self.report()["outputs"]:
             path = Path(output["path"])
+            self.assertEqual(output["relative_path"], str(path.relative_to(self.root.resolve())))
             local = dict(seconds=None, kind="edit")
             result = {"timeline": [local]}
             self.assertTrue(output["timeline"])
@@ -418,4 +440,21 @@ class Stability(unittest.TestCase):
         preview = plan()
         args.dry_run = False
         self.assertEqual(plan(), preview)
+        self.assertFalse(self.dst.exists())
+
+    def test_bad_clock_filter_never_publishes(self):
+        from dvd_remux import remux
+        self.src.write_bytes(self.video*2)
+        original = remux.clock_filters
+
+        def broken(titles):
+            for token in original(titles):
+                if token.startswith("setts="):
+                    token = token.replace("pts=PTS", "pts=PTS+900*gte(N\\,120)")
+                yield token
+
+        with patch.object(remux, "clock_filters", broken), redirect_stdout(StringIO()), \
+                redirect_stderr(StringIO()) as errors:
+            self.assertEqual(cli.main([str(self.root), "--recover", "--force"]), 1)
+        self.assertIn("changed video presentation timing", errors.getvalue())
         self.assertFalse(self.dst.exists())

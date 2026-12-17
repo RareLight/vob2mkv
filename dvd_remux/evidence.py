@@ -179,7 +179,7 @@ def report_outputs(stream, ijson):
             if event != "start_map" or "timeline" not in current:
                 raise ValueError("invalid timeline item")
             current["timeline"].append(timeline_item(parser, ijson.common.ObjectBuilder()))
-        elif path in (prefix+"sha256", prefix+"path", prefix+"file"):
+        elif path in (prefix+"sha256", prefix+"path", prefix+"relative_path", prefix+"file"):
             key = path[len(prefix):]
             if event != "string" or key in current:
                 raise ValueError("invalid output identity")
@@ -197,6 +197,8 @@ def read_history(report, expected, src, sha):
                             "Install with python3 -m pip install -r requirements.txt") from exc
     selected = exact = None
     matches = identified = 0
+    sibling = report == src.with_suffix(".report.json")
+    relative = str(src.relative_to(report.parent))
     try:
         with report.open("rb") as fp:
             reader = HashingReader(fp)
@@ -205,7 +207,17 @@ def read_history(report, expected, src, sha):
                     continue
                 matches += 1
                 selected = output
-                if output.get("path") == str(src):
+                same_path = output.get("path") == str(src)
+                if not sibling and "relative_path" in output:
+                    # A contradiction rules out this entry. Only a manifest
+                    # binding both files can positively identify a moved copy.
+                    if output["relative_path"] != relative:
+                        if same_path:
+                            raise ValueError("conflicting split identity")
+                        selected = None
+                        continue
+                    same_path = same_path or bool(expected)
+                if same_path:
                     exact = output
                     identified += 1
             if expected and reader.sha.hexdigest() != expected:
@@ -214,11 +226,11 @@ def read_history(report, expected, src, sha):
         raise ValueError("invalid JSON in prior report") from exc
     if not matches:
         return None
-    if matches > 1:
+    if matches > 1 or selected is None:
         if identified != 1:
             raise ValueError("ambiguous output identity")
         selected = exact
-    if (report != src.with_suffix(".report.json") and selected.get("file") != src.name
+    if (not sibling and selected.get("file") != src.name
             and selected.get("path") != str(src)):
         raise ValueError("unconfirmed split identity")
     return selected["timeline"] if "timeline" in selected else rows(timeline=True)

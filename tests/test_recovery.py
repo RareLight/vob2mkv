@@ -86,16 +86,18 @@ class Planning(unittest.TestCase):
 
 
 class Media(unittest.TestCase):
+    @staticmethod
+    def recording(tracks, *options):
+        cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+               "testsrc2=size=720x480:rate=30000/1001",
+               "-f", "lavfi", "-i", "sine=sample_rate=48000",
+               "-t", "4", "-map", "0:v"] + ["-map", "1:a"] * tracks
+        return subprocess.check_output(cmd + [
+            "-c:v", "mpeg2video", "-b:v", "6M", *options, "-c:a", "ac3", "-f", "vob", "-"])
+
     @classmethod
     def setUpClass(cls):
-        cls.samples = []
-        for tracks in (1, 2):
-            cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-                   "testsrc2=size=720x480:rate=30000/1001",
-                   "-f", "lavfi", "-i", "sine=sample_rate=48000",
-                   "-t", "4", "-map", "0:v"] + ["-map", "1:a"] * tracks
-            cls.samples.append(subprocess.check_output(cmd + [
-                "-c:v", "mpeg2video", "-b:v", "6M", "-c:a", "ac3", "-f", "vob", "-"]))
+        cls.samples = [cls.recording(tracks) for tracks in (1, 2)]
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

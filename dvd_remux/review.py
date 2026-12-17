@@ -1,13 +1,12 @@
 """Map source evidence to actual playback positions without retiming media."""
 from collections import Counter, deque
 import heapq
+from itertools import groupby, zip_longest
 from pathlib import Path
 import re
 
 from .discovery import digest
 from .fixity import split_report_digest, write_manifest
-from itertools import groupby
-
 from .evidence import Rows, rows, write_json
 from .analysis import media, seconds, RecoveryError
 from .timebase import HZ, ticks_to_ms
@@ -202,7 +201,7 @@ class SourceReview:
         t.accounting["clock_steps"] = self.steps
         if t.excursions:
             worst = max(t.excursions, key=lambda e: e["peak_ms"])
-            notes.append(f"{t.label}: {len(t.excursions)} A/V drift intervals, "
+            notes.append(f"{t.label}: {len(t.excursions)} A/V drift interval{'s' if len(t.excursions) != 1 else ''}, "
                          f"peak {worst['peak_ms']:.1f} ms on track {worst['track']}")
         suspect = sum(len(f["ranges"]) for f in t.sectors)
         print(f"{t.label}: {suspect} suspect sector ranges, "
@@ -328,7 +327,6 @@ def report_candidates(src, sha):
 def inherit_timeline(src, sha, result):
     """Attach only complete, consistent histories. Never count them as local edits."""
     from .evidence import read_history
-    from itertools import zip_longest
 
     selected = None
     try:

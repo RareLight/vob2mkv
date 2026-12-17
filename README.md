@@ -19,10 +19,13 @@ files even when the disc, ISO image or DVD indexes are missing.
 
 ## Install
 
-Use Python 3.9 or newer with `ffmpeg` and `ffprobe` on your PATH. Core remuxing uses the Python
-standard library. Playback report inheritance also uses [ijson](https://pypi.org/project/ijson/3.4.0.post0/). Use a full FFmpeg build with the codecs and filters listed in the
-[development guide](docs/development.md). See the [test matrix](docs/stabilization-plan.md)
-for the environments exercised.
+Use Python 3.9 or newer with `ffmpeg` and `ffprobe` on your PATH. Use a full
+build with the [required codecs and filters](docs/development.md). We recommend
+FFmpeg 6.1.1 or newer. Version 5.1.9 failed clock repair and PCM playback
+checks in [local testing](docs/implementation-checks.md#j--integrated-checks).
+
+Core remuxing uses the Python standard library. Inheriting an archive report
+in a playback copy also requires [ijson](https://pypi.org/project/ijson/3.4.0.post0/).
 
 On macOS with Homebrew, install any missing dependencies.
 

@@ -52,7 +52,10 @@ def organization(audit, copied):
     if audit.status == "misplaced":
         moved = sum(target.suffix == ".VOB" and target != source
                     for target, (source, _) in audit.plan.items())
-        action = "Corrections made in verified copies" if copied else "Corrections proposed only"
+        action = "Corrections proposed only"
+        if copied:
+            action = ("Corrections made in verified copies" if coverage["verified"]
+                      else "Copy verification failed")
         print(f"  {action}  {count(moved, 'VOB name or location change')}, "
               + count(audit.index_repairs, "IFO/BUP rebuild"))
         if copied:
@@ -161,7 +164,7 @@ def remux_summary(audit, copied, paths, excluded, titles, jobs, chapters, notes,
     drift = [(i, e) for i, t in enumerate(titles, 1) for e in t.excursions]
     if drift:
         title, peak = max(drift, key=lambda pair: pair[1]["peak_ms"])
-        print(f"  Source A/V drift  {len(drift)} intervals, peak {peak['peak_ms']:.1f} ms "
+        print(f"  Source A/V drift  {count(len(drift), 'interval')}, peak {peak['peak_ms']:.1f} ms "
               f"on title {title}, track {peak['track']} at {peak['start_ms']/1000:.3f}–"
               f"{peak['end_ms']/1000:.3f}s into title ({peak['confidence']})")
     changes = Counter(c.kind for t in titles for c in t.clock_repairs)

@@ -227,3 +227,30 @@ class Reconstruction(unittest.TestCase):
         self.assertFalse(preview.organization["verified"])
         self.assertEqual(preview.plan, chosen.plan)
         self.assertEqual(set(chosen.plan), {p.relative_to(dest) for p in dest.rglob("*") if p.is_file()})
+
+    def test_dangling_organization_link_and_stale_snapshot(self):
+        from unittest.mock import patch
+        from dvd_remux.discovery import Collection
+        from dvd_remux.analysis import RecoveryError
+        from dvd_remux.cli import organize
+        shared_pair(self.root)
+        snapshot = Collection(self.root)
+        candidate = audit(self.root, snapshot.files)
+        dest = self.root/"organized"
+        dest.symlink_to(self.root/"missing")
+        with patch("builtins.input", side_effect=AssertionError):
+            self.assertIsNone(organize(self.root, candidate.plan, snapshot))
+        self.assertTrue(dest.is_symlink())
+        dest.unlink()
+        (self.root/"extra.VOB").write_bytes(b"added")
+        with patch("builtins.input", return_value="yes"), self.assertRaises(RecoveryError):
+            organize(self.root, candidate.plan, snapshot)
+        self.assertFalse(dest.exists())
+
+    def test_one_global_nav_pass(self):
+        from unittest.mock import patch
+        from dvd_remux import indexes
+        shared_pair(self.root)
+        with patch.object(indexes, "navigation", wraps=indexes.navigation) as scan:
+            audit(self.root)
+        self.assertEqual(scan.call_count, 2)

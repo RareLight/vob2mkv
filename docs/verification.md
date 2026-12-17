@@ -98,8 +98,10 @@ The decoder checks AC-3 frame CRCs explicitly and uses the native video
 time base. A CRC failure marks the output damaged even if the packet
 hashes match. The diagnostic category distinguishes audio CRC failures
 from other decoder errors. This check cannot detect every audible glitch.
-When the normal decode check fails, the app automatically runs a second
-pass to locate errors throughout the MKV. For example, a warning might read
+When FFmpeg reports media damage, the app runs a second pass to locate
+errors throughout the MKV. An unavailable decoder or an unclassified scan
+failure stops publication even under `--recover --force`. A warning about
+a damaged frame might read
 
 ```text
 Warning: output.mkv: decode error near 00:07:11.998 (video stream 0, mpeg2video): end mismatch ...
@@ -163,8 +165,12 @@ still appears during `--dry-run`.
 - Playback reports inherit a matching archive timeline once. Keep sibling
   reports beside the MKV. For split titles keep the collection report and
   manifest together above the original disc folders. An ancestor manifest
-  must identify both the relative MKV and report by checksum. Conflicting
-  histories or ambiguous equal hashes leave only the derivative's local edits.
+  must identify both the relative MKV and report by checksum. Each new
+  archive output records its `relative_path` from the manifest directory.
+  This lets the reader distinguish equal hashes after moving a collection
+  intact. A conflicting relative path rules out a collection entry even
+  without a manifest. Conflicting histories or unresolved identities
+  leave only the derivative's local edits.
   Both playback tools stream prior reports with ijson and sort timeline rows
   on temporary storage. Leave room for the database and new sidecar.
 
@@ -185,8 +191,8 @@ where applicable. Review `ambiguous`, `unassigned`, `incomplete` and
 [manager audit](recovery.md#disc-manager-files) describes the decisions.
 For a [shared manager](recovery.md#shared-managers), `shared_candidates`
 lists the qualifying folders per parent. Each planned file records its
-role as an ordinary copy, rebuild, preserved original or approved shared copy. After approval, `status` is `shared` and
-`inferred_destinations` lists the reconstructed folders. The terminal
+role as an ordinary copy, rebuild, preserved original or approved shared copy.
+After approval, `status` is `shared` and `inferred_destinations` lists the reconstructed folders. The terminal
 summary labels this inference. Each copy has its own target and hash in
 `organization.files`, while the original counts once in `covered_files`.
 

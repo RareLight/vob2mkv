@@ -261,7 +261,7 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(checksum(archive), expected)
         self.assertEqual(checksum(playback), expected)
 
-    def test_subtitle_palette_and_chapters(self):
+    def subtitle_disc(self):
         p = self.create()
         data=p.read_bytes()
         spu=bytes.fromhex("001e00060000000000060103012304ffff050000010000010600040005ff")
@@ -270,6 +270,10 @@ class FolderTests(unittest.TestCase):
         pad=SIZE-len(header)-6
         block=header+bytes.fromhex("000001be")+pad.to_bytes(2,"big")+bytes([255])*pad
         p.write_bytes(data[:10*SIZE]+block+data[10*SIZE:])
+        return p, data
+
+    def test_subtitle_palette_and_chapters(self):
+        p, data = self.subtitle_disc()
         titles=analyze([p],[])
         titles[0].authored=dict(palette_ycrcb=["108080","eb8080"]*8, track_languages={2:"en"},
                                 chapter_sectors=[0,len(data)//SIZE//2])
@@ -283,6 +287,13 @@ class FolderTests(unittest.TestCase):
         subprocess.run([sys.executable, "-m", "dvd_remux.playback", str(out)], check=True)
         report = json.loads((self.root/"sub.playback.report.json").read_text())
         self.assertTrue(report["subtitles_verified"])
+        p.write_bytes(p.read_bytes()*2)
+        for options in ([], ["--dry-run"]):
+            proc = subprocess.run([str(CLI), str(self.root), "--recover", "--force", *options],
+                                  text=True, capture_output=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("clock resets disagree across tracks", proc.stderr)
+            self.assertFalse((self.root/"output.mkv").exists())
 
     def test_video_concealment_verifies_frames_and_preserves_archive(self):
         path = self.create()
@@ -299,6 +310,7 @@ class FolderTests(unittest.TestCase):
                              check=True, text=True, capture_output=True).stdout
         self.assertIn("Run summary — 1 picture replaced", log)
         result = json.loads((self.root/"archive.concealed.report.json").read_text())
+        self.assertEqual(result["local_edit_count"], 1)
         self.assertEqual(result["verified_frames"],50)
         self.assertEqual(probe(self.root/"archive.concealed.mkv")["streams"][0]["codec_name"], "ffv1")
         self.assertEqual(result["timeline"][0]["replacement_frame"],14)
@@ -321,6 +333,35 @@ class FolderTests(unittest.TestCase):
         self.assertIn("Run summary — copied 12 sectors", log)
         self.assertEqual((folder/"program.VOB").read_bytes(),video)
         check_manifest(folder/"program.sha256")
+
+    def test_relocated_split_with_equal_hashes(self):
+        import hashlib
+        from dvd_remux.review import inherit_timeline
+        src = self.root/"disc"/"show.title-01.mkv"
+        src.parent.mkdir()
+        src.write_bytes(b"recording")
+        sha = hashlib.sha256(src.read_bytes()).hexdigest()
+        report = self.root/"show.report.json"
+        manifest = self.root/"show.sha256"
+        def recover(folders, verified=True):
+            outputs = [dict(file=src.name, path=f"/old/{folder}/{src.name}",
+                            relative_path=f"{folder}/{src.name}", sha256=sha,
+                            timeline=[dict(seconds=i)]) for i, folder in enumerate(folders)]
+            report.write_text(json.dumps(dict(outputs=outputs)))
+            if verified:
+                manifest.write_text(f"{sha}  disc/{src.name}\n"
+                                    f"{hashlib.sha256(report.read_bytes()).hexdigest()}  show.report.json\n")
+            else:
+                manifest.unlink(missing_ok=True)
+                report.replace(src.parent/report.name)
+            result = {"timeline": []}
+            inherit_timeline(src, sha, result)
+            return result["timeline"]
+        self.assertEqual(recover(["other", "disc"]), [dict(seconds=1)])
+        self.assertEqual(recover(["disc", "disc"]), [])
+        self.assertEqual(recover(["other"]), [])
+        self.assertEqual(recover(["other", "disc"], verified=False), [])
+        self.assertEqual(recover(["other"], verified=False), [])
 
     def test_report_candidates_and_conflicts(self):
         import hashlib
@@ -454,3 +495,63 @@ class FolderTests(unittest.TestCase):
         self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
         check_manifest(self.root/"output.title-01.playback.sha256")
         self.assertTrue(src.exists())
+
+    def test_damaged_video_recovery_and_split_concealment(self):
+        path = self.create()
+        packets = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_packets", "-select_streams", "v", "-of", "json", str(path)]))
+        pos = int(packets["packets"][15]["pos"])
+        data = bytearray(path.read_bytes())
+        data[pos+256:pos+384] = bytes(128)
+        path.write_bytes(data)
+        subprocess.run([str(CLI), str(self.root), "--recover", "--split-titles", "--report"],
+                       capture_output=True, check=True)
+        report = json.loads((self.root/"output.report.json").read_text())["outputs"][0]
+        self.assertEqual(report["status"], "damaged")
+        src = Path(report["path"])
+        self.assertTrue(report["decode_errors"][0]["timestamp"])
+        proc = subprocess.run([sys.executable, "-m", "dvd_remux.conceal", str(src)],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        result = json.loads(src.with_suffix(".concealed.report.json").read_text())
+        self.assertEqual(result["local_edit_count"], 1)
+        self.assertEqual(len(result["timeline"]), len(report["timeline"])+1)
+        self.assertEqual(result["verified_frames"], 50)
+        check_manifest(src.with_suffix(".concealed.sha256"))
+
+    def test_collection_qualification_matrix(self):
+        from dvd_remux.discovery import digest
+        recording, _ = self.subtitle_disc()
+        original = digest(recording, False)
+        for split in (False, True):
+            for report in (False, True):
+                folder = self.root/f"collection {int(split)} {int(report)}"
+                for label in ("Disc 2", "Disc 10"):
+                    home = folder/label/"VIDEO_TS"
+                    home.mkdir(parents=True)
+                    (home/"VTS_01_1.VOB").write_bytes(recording.read_bytes())
+                args = [str(CLI), str(folder), "--chapters"]
+                if split:
+                    args.append("--split-titles")
+                if report:
+                    args.append("--report")
+                run = subprocess.run(args, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertTrue("Run summary" in run.stdout)
+                self.assertEqual((folder/"output.report.json").exists(), report)
+                products = sorted(folder.rglob("*.mkv"))
+                self.assertEqual(len(products), 2 if split else 1)
+                for product in products:
+                    info = probe(product)
+                    self.assertEqual(len(info["chapters"]), 1 if split else 2)
+                    self.assertEqual([s["codec_type"] for s in info["streams"]],
+                                     ["video","audio","subtitle"])
+                if report:
+                    outputs = json.loads((folder/"output.report.json").read_text())["outputs"]
+                    for o in outputs:
+                        self.assertEqual(o["status"], "passed")
+                        self.assertEqual(o["output_hashes"], o["source_hashes"])
+                        self.assertEqual(o["checks"]["planned_timing"], "passed")
+                check_manifest(folder/"output.sha256")
+                for source in folder.rglob("*.VOB"):
+                    self.assertEqual(digest(source, False), original)

@@ -32,7 +32,10 @@ ffmpeg -version
 ffprobe -version
 ./vob2mkv --help
 python3 vob2mkv.py --help
+python3 -m pip install -r requirements.txt
+python3 scripts/check_project.py
 python3 -m unittest discover -v
+python3 scripts/check_resources.py
 ```
 
 - [ ] Record the actual results on macOS and Linux and the Python and
@@ -55,6 +58,8 @@ Work from disposable copies. Keep a separate baseline of original hashes.
 
 | Case | What to verify |
 | --- | --- |
+| Mixed collections | Check nested manager offers, separate consent, complete file coverage and a fresh audit of organized copies. Confirm competing unresolved NAV maps block copying. |
+| Moved split archives | Move a disposable collection intact. Check each derivative inherits only its own history, including when outputs have equal hashes. |
 | Clean and damaged multi-disc recordings | Inspect ordering, every join, chapter starts, the last frame, packet checks and timing warnings. |
 | Audio repairs | Listen before, during and after flagged intervals. Compare speech or visible claps near the beginning, middle and end. Check that quiet useful sound survives and repairs introduce no new clicks. |
 | Multiple audio tracks | Check each archive track, language, channel layout and offsets. Confirm the single-audio playback tool rejects unsupported layouts clearly. |
@@ -80,7 +85,3 @@ to the evidence collected. Automated checks cannot replace watching and listenin
   clean working tree and matches the reviewed commit.
 - [ ] Record the version, commit, tool matrix, manual checks, unresolved
   risks and release decision. Tag and publish only after maintainer approval.
-
-For mixed collections, compare nested manager offers, declined and approved
-copies, and a fresh audit of the entire organized collection. Confirm that
-an unresolved competing NAV map blocks all copying.
