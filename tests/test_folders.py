@@ -387,3 +387,49 @@ class FolderTests(unittest.TestCase):
         selected = [e for e in result["timeline"] if e["kind"] == "zero_filled"]
         self.assertEqual(selected[0]["first_sector"],24)
         self.assertIsNotNone(selected[0]["timestamp"])
+
+    def test_large_split_report_inheritance(self):
+        import hashlib
+        from dvd_remux.evidence import Rows, spool, write_json
+        from dvd_remux.review import inherit_timeline
+        src = self.root/"archive.title-01.mkv"
+        src.write_bytes(b"media")
+        sha = hashlib.sha256(b"media").hexdigest()
+        report = self.root/"archive.report.json"
+        events = [{"kind":"zero_filled", "seconds": 2, "label":'é/\\"'}, {"seconds":None}]
+        for outputs in (False, True):
+            entry = dict(timeline=events, file=src.name, sha256=sha)
+            data = {"sectors":["𐀀"*1000]*100, "outputs":[{"sha256":"other","timeline":events}, entry]} if outputs else entry
+            if not outputs:
+                report = src.with_suffix(".report.json")
+            else:
+                report.unlink()
+                report = self.root/"archive.report.json"
+            report.write_text(json.dumps(data, ensure_ascii=False))
+            with spool():
+                result = dict(timeline=[dict(kind="edit", seconds=2)])
+                inherit_timeline(src, sha, result)
+                self.assertIsInstance(result["timeline"], Rows)
+                stream = __import__("io").StringIO()
+                write_json(stream, result)
+                self.assertEqual(json.loads(stream.getvalue())["timeline"],
+                                 [events[0], dict(kind="edit", seconds=2), events[1]])
+                with report.open("a") as fp:
+                    fp.write("}")
+                local = dict(timeline=[])
+                inherit_timeline(src, sha, local)
+                self.assertEqual(local, dict(timeline=[]))
+
+    def test_review_time_domains(self):
+        from dvd_remux.analysis import Title
+        from dvd_remux.review import Timeline
+        t = Title([], "start", dict(streams=[dict(codec_type="video", index=1)]),
+                  packets=[2], events=[dict(kind="damage", stream=1, packet=1)])
+        for origin in (0, 5):
+            timeline = Timeline([t], origin)
+            timeline.check(0, origin, .04)
+            timeline.check(0, origin+.04, .04)
+            events, _ = timeline.report([], True)
+            self.assertEqual(events[-1]["timestamp"], "00:00:00.040")
+            events, _ = timeline.report([], False)
+            self.assertIsNone(events[0]["seconds"])

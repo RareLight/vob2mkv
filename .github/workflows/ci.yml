@@ -34,6 +34,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - if: runner.os == 'macOS'
         run: command -v ffmpeg || brew install ffmpeg
+      - run: python3 -m pip install -r requirements.txt
       - run: python3 scripts/check_project.py
       - name: Run regression suite without skips
         run: |
@@ -57,4 +58,5 @@ jobs:
           python-version: '3.14'
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python3 --version && ffmpeg -version && ffprobe -version
+      - run: python3 -m pip install -r requirements.txt
       - run: python3 scripts/check_resources.py

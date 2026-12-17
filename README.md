@@ -19,8 +19,8 @@ files even when the disc, ISO image or DVD indexes are missing.
 
 ## Install
 
-Use Python 3.9 or newer with `ffmpeg` and `ffprobe` on your PATH. The Python
-code uses only the standard library. Use a full FFmpeg build with the codecs and filters listed in the
+Use Python 3.9 or newer with `ffmpeg` and `ffprobe` on your PATH. Core remuxing uses the Python
+standard library. Playback report inheritance also uses [ijson](https://pypi.org/project/ijson/3.4.0.post0/). Use a full FFmpeg build with the codecs and filters listed in the
 [development guide](docs/development.md). See the [test matrix](docs/stabilization-plan.md)
 for the environments exercised.
 
@@ -35,6 +35,9 @@ Clone the repository and check the commands from the project directory.
 ```sh
 git clone https://github.com/RareLight/vob2mkv.git
 cd vob2mkv
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 python3 --version
 ffmpeg -version
 ffprobe -version

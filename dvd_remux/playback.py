@@ -15,6 +15,7 @@ from .diagnostics import audio_options, origin_ms
 from .remux import destination, preflight, staging
 from .fixity import write_manifest
 from .discovery import digest
+from .evidence import spool, write_json
 from .review import event, inherit_timeline
 from .summary import count
 
@@ -394,12 +395,14 @@ def main():
         parser.error("Playback file or report already exists")
     try:
         baseline = digest(src, False).hex()
-        with staging([(dst, []), (report, []), (manifest, [])]) as (output, sidecar, receipt):
+        with spool(), staging([(dst, []), (report, []), (manifest, [])]) as (output, sidecar, receipt):
             result = convert(src, output, args.bits)
             overlaps = sum(e["kind"] == "pcm_overlap" for e in result["timeline"])
             inherit_timeline(src, baseline, result)
             result["sha256"] = digest(output, False).hex()
-            sidecar.write_text(json.dumps(result, indent=2) + "\n", encoding="utf8")
+            with sidecar.open("x", encoding="utf8") as fp:
+                write_json(fp, result)
+                fp.write("\n")
             if digest(src, False).hex() != baseline:
                 raise RecoveryError("Archive changed during preparation")
             write_manifest(receipt, manifest, {src: baseline, dst: result["sha256"]}, [(sidecar,report)])

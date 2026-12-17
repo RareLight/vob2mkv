@@ -1,7 +1,9 @@
 """Keep detailed archive evidence off the Python heap during a CLI run."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+import hashlib
 import json
+import math
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -109,3 +111,114 @@ def write_json(fp, value):
         fp.write("]")
     else:
         fp.write(json.dumps(value, default=str))
+
+
+class HashingReader:
+    """Compare the exact bytes parsed with an ancestor manifest entry."""
+    def __init__(self, fp):
+        self.fp = fp
+        self.sha = hashlib.sha256()
+
+    def read(self, size=-1):
+        data = self.fp.read(size)
+        self.sha.update(data)
+        return data
+
+
+def timeline_item(parser, builder):
+    builder.event("start_map", None)
+    depth = 1
+    for _, event, value in parser:
+        builder.event(event, value)
+        if event == "start_map":
+            depth += 1
+        elif event == "end_map":
+            depth -= 1
+            if depth == 0:
+                item = builder.value
+                stamp = item.get("seconds")
+                if stamp is not None and (type(stamp) not in (int, float) or not math.isfinite(stamp)):
+                    raise ValueError("invalid timeline timestamp")
+                return item
+    raise ValueError("truncated timeline event")
+
+
+def report_outputs(stream, ijson):
+    """Read just identity fields and provisional events, in either field order."""
+    parser = ijson.parse(stream, use_float=True)
+    if next(parser, None) != ("", "start_map", None):
+        raise ValueError("invalid report root")
+    root = {}
+    current = root
+    prefix = ""
+    collection = False
+    for path, event, value in parser:
+        if event == "map_key":
+            if path in ("", "outputs.item") and "." in value:
+                raise ValueError("ambiguous report field")
+            continue
+        if path == "outputs":
+            if event == "start_array" and not collection:
+                collection = True
+            elif event != "end_array":
+                raise ValueError("invalid report outputs")
+        elif path == "outputs.item":
+            if event == "start_map" and collection:
+                current, prefix = {}, "outputs.item."
+            elif event == "end_map" and prefix:
+                yield current
+                current, prefix = root, ""
+            else:
+                raise ValueError("invalid report output")
+        elif path == prefix + "timeline":
+            if event == "start_array" and "timeline" not in current:
+                current["timeline"] = rows(timeline=True)
+            elif event != "end_array":
+                raise ValueError("invalid timeline")
+        elif path == prefix + "timeline.item":
+            if event != "start_map" or "timeline" not in current:
+                raise ValueError("invalid timeline item")
+            current["timeline"].append(timeline_item(parser, ijson.common.ObjectBuilder()))
+        elif path in (prefix+"sha256", prefix+"path", prefix+"file"):
+            key = path[len(prefix):]
+            if event != "string" or key in current:
+                raise ValueError("invalid output identity")
+            current[key] = value
+    if not collection:
+        yield root
+
+
+def read_history(report, expected, src, sha):
+    try:
+        import ijson
+    except ImportError as exc:
+        from .analysis import RecoveryError
+        raise RecoveryError("Playback report inheritance requires ijson. "
+                            "Install with python3 -m pip install -r requirements.txt") from exc
+    selected = exact = None
+    matches = identified = 0
+    try:
+        with report.open("rb") as fp:
+            reader = HashingReader(fp)
+            for output in report_outputs(reader, ijson):
+                if output.get("sha256") != sha:
+                    continue
+                matches += 1
+                selected = output
+                if output.get("path") == str(src):
+                    exact = output
+                    identified += 1
+            if expected and reader.sha.hexdigest() != expected:
+                raise ValueError("collection report checksum mismatch")
+    except ijson.JSONError as exc:
+        raise ValueError("invalid JSON in prior report") from exc
+    if not matches:
+        return None
+    if matches > 1:
+        if identified != 1:
+            raise ValueError("ambiguous output identity")
+        selected = exact
+    if (report != src.with_suffix(".report.json") and selected.get("file") != src.name
+            and selected.get("path") != str(src)):
+        raise ValueError("unconfirmed split identity")
+    return selected["timeline"] if "timeline" in selected else rows(timeline=True)

@@ -165,6 +165,8 @@ still appears during `--dry-run`.
   manifest together above the original disc folders. An ancestor manifest
   must identify both the relative MKV and report by checksum. Conflicting
   histories or ambiguous equal hashes leave only the derivative's local edits.
+  Both playback tools stream prior reports with ijson and sort timeline rows
+  on temporary storage. Leave room for the database and new sidecar.
 
 ### Organized file coverage
 

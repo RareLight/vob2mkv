@@ -11,7 +11,7 @@ See the [implementation plan](superpowers/plans/2026-12-16-dvd-reconstruction-re
 and [local checks](implementation-checks.md) for the current refactor.
 Use the [release checklist](release.md) for candidate builds.
 
-Preserve the standard-library Python setup and the Python 3.9 compatibility
+Keep core remuxing on the standard library and the Python 3.9 compatibility
 floor. Keep media fixtures reproducible with FFmpeg or small byte sequences
 constructed in tests. Use `tempfile.TemporaryDirectory` for generated media.
 A test should never depend on an existing home video, a mounted drive or a
@@ -26,7 +26,8 @@ Report automated measurements separately from listening and viewing results.
 ## Run the tests
 
 From the checkout, use the same Python and FFmpeg installation as the
-command line. No package installation or source recordings are needed.
+command line. Install the pinned streaming reader in a virtual environment
+with `python3 -m pip install -r requirements.txt`. No source recordings are needed.
 
 ```sh
 python3 scripts/check_project.py

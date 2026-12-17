@@ -80,3 +80,20 @@ progress. Four focused tests passed. Reversing donors produced identical
 reconstructed bytes. An unrelated donor, unknown payload, conflicting
 intact blocks or a disagreeing partial tail still prevents an unsafe
 replacement. Sector parsing remains once per block and no pass was added.
+
+## G — Streaming reports
+
+The standard JSON reader retained the document and parsed objects. The
+approved [ijson 3.4.0.post0](https://pypi.org/project/ijson/3.4.0.post0/)
+release supports Python 3.9, carries BSD-3-Clause and ISC licensing and
+has a native macOS wheel for the test environment. It is imported only
+for inheritance. Revisit this pin when updating the Python floor. No custom
+JSON tokenizer was needed. A parser-only trial with unrelated strings used
+17 MiB at both sizes. The first safe output is available only after EOF.
+
+The 45 focused tests passed, including malformed tails, unknown positions,
+Unicode, split identities and sibling histories. On generated timelines of
+roughly 32 / 512 MiB, Python peak RSS was 20.64 / 20.59 MiB. Read and merge
+took 0.21 / 3.00 s, writing took 0.04 / 0.65 s and SQLite used 32 / 515 MiB.
+Memory depends on individual event and token size. Scratch grows with event
+data. The fragmented-sector test peaked below 25 MiB with and without JSON.

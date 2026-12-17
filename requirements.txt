@@ -1,0 +1,2 @@
+# Streaming playback report inheritance, including Python 3.9
+ijson==3.4.0.post0

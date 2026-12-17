@@ -1,9 +1,6 @@
 """Map source evidence to actual playback positions without retiming media."""
 from collections import Counter, deque
-import hashlib
 import heapq
-import json
-import math
 from pathlib import Path
 import re
 
@@ -327,51 +324,27 @@ def report_candidates(src, sha):
             yield report, None
 
 
-def report_events(data, src, sha, sibling):
-    outputs = data.get("outputs", [data])
-    if not isinstance(outputs, list) or not all(isinstance(o, dict) for o in outputs):
-        raise ValueError("invalid report outputs")
-    matches = [o for o in outputs if o.get("sha256") == sha]
-    if not matches:
-        return None
-    if len(matches) > 1:
-        matches = [o for o in matches if o.get("path") == str(src)]
-    if len(matches) != 1:
-        raise ValueError("ambiguous output identity")
-    entry = matches[0]
-    if not sibling and entry.get("file") != src.name and entry.get("path") != str(src):
-        raise ValueError("unconfirmed split identity")
-    events = entry.get("timeline", [])
-    if not isinstance(events, list):
-        raise ValueError("invalid timeline")
-    for item in events:
-        stamp = item.get("seconds") if isinstance(item, dict) else None
-        if not isinstance(item, dict) or (stamp is not None and
-                (type(stamp) not in (int, float) or not math.isfinite(stamp))):
-            raise ValueError("invalid timeline event")
-    return events
-
-
 def inherit_timeline(src, sha, result):
-    """Attach one verified history only after checking competing candidates."""
+    """Attach only complete, consistent histories. Never count them as local edits."""
+    from .evidence import read_history
+    from itertools import zip_longest
+
     selected = None
     try:
         for report, expected in report_candidates(src, sha):
-            raw = report.read_bytes()
-            if expected and hashlib.sha256(raw).hexdigest() != expected:
-                raise ValueError("collection report checksum mismatch")
-            events = report_events(json.loads(raw), src, sha,
-                                   report == src.with_suffix(".report.json"))
+            events = read_history(report, expected, src, sha)
             if events is None:
                 continue
             if selected is None:
                 selected, history = report, events
-            elif events != history:
+            elif any(a != b for a, b in zip_longest(history, events)):
                 raise ValueError("conflicting archive histories")
-    except (ValueError, TypeError, AttributeError, OSError, OverflowError, RecursionError) as exc:
+    except (ValueError, TypeError, OSError, OverflowError, RecursionError) as exc:
         print(f"Could not inherit prior timeline for {src}: {exc}")
         return
     if selected is not None:
-        result["timeline"] = sorted(history + result["timeline"],
-                                    key=lambda e: (e.get("seconds") is None, e.get("seconds") or 0))
+        history.extend(result["timeline"])
+        if isinstance(history, list):
+            history.sort(key=lambda e: (e.get("seconds") is None, e.get("seconds") or 0))
+        result["timeline"] = history
         result["source_report"] = str(selected)

@@ -1,5 +1,8 @@
 # Playback copies
 
+For archive report inheritance, install the pinned streaming reader with
+`python3 -m pip install -r requirements.txt` in your active virtual environment.
+
 [Project overview](../README.md) · [Verification](verification.md) · [DVD recovery](recovery.md)
 
 Keep the archive and use separate copies to reduce distracting damage.

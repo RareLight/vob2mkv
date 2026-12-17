@@ -63,8 +63,49 @@ def check(size, report):
         return rss
 
 
+def measure_history(folder):
+    sys.path.insert(0, str(ROOT))
+    from dvd_remux.evidence import spool, write_json
+    from dvd_remux.review import inherit_timeline
+    result = {"timeline": [{"kind": "local", "seconds": None}]}
+    start = time.monotonic()
+    with spool() as db:
+        inherit_timeline(folder/"film.title-01.mkv", "a"*64, result)
+        if "source_report" not in result:
+            raise AssertionError("missing history")
+        merged = time.monotonic()
+        with (folder/"out").open("w") as fp:
+            write_json(fp, result)
+        size = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    print(json.dumps([round(rss/(MIB if sys.platform == "darwin" else 1024), 2),
+                      round(merged-start, 2), round(time.monotonic()-merged, 2), round(size/MIB, 2)]))
+
+
+def check_history(size):
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder/"film.title-01.mkv").touch()
+        item = json.dumps({"seconds": 1, "kind": "damage", "details": "x"*3980})
+        count = size*256
+        with (folder/"film.report.json").open("w") as fp:
+            fp.write('{"outputs":[{"sha256":"other","timeline":[]},{"timeline":[')
+            for i in range(count):
+                fp.write(item + ("," if i+1 < count else ""))
+            fp.write('],"file":"film.title-01.mkv","sha256":"' + "a"*64 + '"}]}')
+        result = json.loads(subprocess.check_output([sys.executable, __file__, "history", tmp]))
+        with (folder/"out").open() as fp:
+            actual = sum(line.count('"kind": "damage"') for line in fp)
+        if actual != count:
+            raise AssertionError((actual, count))
+        print("history MiB, RSS MiB, merge s, write s, scratch MiB", size, *result, flush=True)
+        return result[0]
+
+
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
+    if sys.argv[1:2] == ["history"]:
+        measure_history(Path(sys.argv[2]))
+    elif len(sys.argv) > 1:
         measure(Path(sys.argv[1]), bool(int(sys.argv[2])))
     else:
         print("MiB report ranges RSS_MiB seconds evidence_MiB")
@@ -72,3 +113,5 @@ if __name__ == "__main__":
             samples = [check(size, enabled) for size in (0, 32, 128, 512)]
             if samples[-1] - samples[1] >= 32:
                 raise SystemExit("Fragmented damage exceeded the 32 MiB growth budget")
+        if check_history(512) - check_history(32) >= 32:
+            raise SystemExit("Report inheritance exceeded the 32 MiB growth budget")

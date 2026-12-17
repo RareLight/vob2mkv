@@ -12,6 +12,7 @@ from .diagnostics import decode, origin_ms
 from .discovery import digest
 from .fixity import write_manifest
 from .remux import destination, preflight, staging
+from .evidence import spool, write_json
 from .review import inherit_timeline
 from .summary import count
 
@@ -119,14 +120,16 @@ def main():
     jobs = [(p,[]) for p in (dst,report,manifest)]
     preflight(jobs, False, {dst: None})
     original = digest(src,False).hex()
-    with staging(jobs) as (output,sidecar,receipt):
+    with spool(), staging(jobs) as (output,sidecar,receipt):
         result = convert(src,output,args.at)
         held = len(result["timeline"])
         inherit_timeline(src,original,result)
         result["sha256"] = digest(output,False).hex()
         if original != digest(src,False).hex():
             raise RecoveryError("Archive changed during preparation")
-        sidecar.write_text(json.dumps(result,indent=2)+"\n")
+        with sidecar.open("x", encoding="utf8") as fp:
+            write_json(fp, result)
+            fp.write("\n")
         write_manifest(receipt,manifest,{src:original,dst:result["sha256"]},[(sidecar,report)])
     print(f"Created {dst}. Verified {result['verified_frames']} pictures.")
     print(f"Run summary — {count(held, 'picture')} replaced with a preceding frame in the FFV1 copy.")
