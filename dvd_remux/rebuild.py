@@ -21,6 +21,37 @@ def ranges(items, sector, reason):
         items.append(dict(first_sector=sector, last_sector=sector, decision=reason))
 
 
+def qualify_donor(anchors, distinct, disagreements, base_size, donor_size):
+    limit = max(1, min(base_size, donor_size)//SIZE//100)
+    return len(anchors) >= 3 and len(distinct) >= 8 and disagreements <= limit
+
+
+def select_sector(blocks):
+    """Choose a provisional replacement. Qualification still requires the entire input."""
+    candidates = {}
+    valid = []
+    unknown = False
+    for i, block in enumerate(blocks):
+        parts = parse(block)
+        if isinstance(parts, str):
+            parts = None
+        elif "unknown" in parts:
+            unknown = True
+            parts = None
+        else:
+            candidates.setdefault(block, []).append(i)
+        valid.append(parts)
+    if unknown or len(candidates) != 1:
+        return blocks[0], "retain base: conflicting or no intact candidate", valid
+    candidate, donors = next(iter(candidates.items()))
+    conflicts = [i for i, block in enumerate(blocks)
+                 if 0 < len(block) < SIZE and not candidate.startswith(block)]
+    if conflicts:
+        return blocks[0], "retain base: conflicting partial copies " + ",".join(map(str, conflicts)), valid
+    reason = "copy from " + ",".join(map(str, donors)) if candidate != blocks[0] else None
+    return candidate, reason, valid
+
+
 def compare(paths, out=None):
     if len(paths) < 2 or len(set(paths)) != len(paths):
         raise RecoveryError("Supply the base VOB and distinct alternate extractions")
@@ -41,46 +72,30 @@ def compare(paths, out=None):
             blocks = [f.read(SIZE) for f in files]
             for h, b in zip(hashes, blocks):
                 h.update(b)
-            base = blocks[0]
-            valid = {}
-            unknown = False
-            for i, block in enumerate(blocks):
-                parts = parse(block)
-                if isinstance(parts, str):
-                    continue
-                if "unknown" in parts:
-                    unknown = True
-                    continue
-                valid.setdefault(block, []).append(i)
-                if i and 0 in valid.get(base, []):
-                    if block != base:
+            base, reason, valid = select_sector(blocks)
+            if reason:
+                ranges(changes, sector, reason)
+                if base != blocks[0]:
+                    repaired += 1
+                else:
+                    unresolved += 1
+            if valid[0]:
+                for i in range(1, len(blocks)):
+                    if not valid[i]:
+                        continue
+                    if blocks[i] != blocks[0]:
                         disagreements[i] += 1
-                    elif any(k.startswith("0x") for k in parts):
+                    elif any(k.startswith("0x") for k in valid[i]):
                         anchors[i].add(min(3, sector * 4 * SIZE // min(sizes[0], sizes[i])))
                         if len(distinct[i]) < 8:
-                            distinct[i].add(block)
-            partial = [i for i, block in enumerate(blocks) if 0 < len(block) < SIZE]
-            if not unknown and len(valid) == 1:
-                candidate, donors = next(iter(valid.items()))
-                conflicts = [i for i in partial if not candidate.startswith(blocks[i])]
-                if conflicts:
-                    ranges(changes, sector, "retain base: conflicting partial copies " +
-                           ",".join(map(str, conflicts)))
-                    unresolved += 1
-                elif base != candidate:
-                    base = candidate
-                    ranges(changes, sector, "copy from " + ",".join(map(str, donors)))
-                    repaired += 1
-            elif unknown or len(valid) != 1:
-                ranges(changes, sector, "retain base: conflicting or no intact candidate")
-                unresolved += 1
+                            distinct[i].add(blocks[i])
             if len(base) != SIZE:
                 raise RecoveryError("Cannot fill truncated tail unambiguously")
             target.update(base)
             if out is not None:
                 out.write(base)
     for i in range(1, len(paths)):
-        if len(anchors[i]) < 3 or len(distinct[i]) < 8 or disagreements[i] > max(1, min(sizes[0], sizes[i])//SIZE//100):
+        if not qualify_donor(anchors[i], distinct[i], disagreements[i], sizes[0], sizes[i]):
             raise RecoveryError(f"Insufficient matching media across extraction {paths[i]}")
     return dict(files=[str(p) for p in paths], source_hashes=[h.hexdigest() for h in hashes],
                 repaired_sectors=repaired, unresolved_sectors=unresolved, ranges=changes,

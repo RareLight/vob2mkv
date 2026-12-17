@@ -72,3 +72,11 @@ The global solver agreed with exhaustive enumeration through four slots.
 Nested parent offers changed from zero to one as intended. Two eligible
 parents can receive different answers. A fresh audit of an approved shared
 collection proposes no further copy. These are synthetic results only.
+
+## I — Independent donor check
+
+This task depends on A and C and ran while the report benchmark was in
+progress. Four focused tests passed. Reversing donors produced identical
+reconstructed bytes. An unrelated donor, unknown payload, conflicting
+intact blocks or a disagreeing partial tail still prevents an unsafe
+replacement. Sector parsing remains once per block and no pass was added.
