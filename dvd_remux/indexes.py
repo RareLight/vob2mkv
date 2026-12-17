@@ -12,7 +12,7 @@ from .analysis import RecoveryError
 from .discovery import Collection, digest, natural
 
 from .dvd_reader import SECTOR, DSI, Map, u32, navigation, read_maps
-from .managers import place_titles, plan_managers
+from .managers import place_titles, decide_managers
 
 
 @dataclass
@@ -211,7 +211,9 @@ def audit(root, fileset=None, include_menus=False):
     problems, changes = list(evidence.problems), list(evidence.changes)
     coverage, plan, findings = evidence.coverage.copy(), {}, []
     if not maps:
-        records, warnings, _ = plan_managers(root, managers, {}, changes, problems)
+        decision = decide_managers(root, managers, {}, {}, False, bool(changes))
+        records, warnings = decision.records, decision.warnings
+        problems.extend(decision.problems)
         status = "unresolved" if problems else "unavailable"
         if not copies and not evidence.invalid:
             problems.append("No title-set IFO or BUP files")
@@ -234,6 +236,7 @@ def audit(root, fileset=None, include_menus=False):
     if not resolved:
         problems.extend(uncertain)
     prefixes = {}
+    disc_profiles, title_sources = defaultdict(dict), {}
     index_repairs = 0
     for sha, pair in copies.items():
         title = next(m for m in tables[sha] if not m.menu)
@@ -242,6 +245,11 @@ def audit(root, fileset=None, include_menus=False):
         if prefix in prefixes.values():
             problems.append(f"{prefix}: multiple sets have the same destination")
         prefixes[title.prefix] = prefix
+        if managers:
+            number = int(prefix.name.removeprefix("VTS_"))
+            disc_profiles[prefix.parent][number] = profiles[sha]
+            if number == 1 and any(m.menu and not gaps[m] for m in tables[sha]):
+                title_sources[prefix.parent] = source
         print(f"Index {source} -> {prefix}_0.IFO and matching .BUP")
         for ext in ("IFO", "BUP"):
             target = Path(f"{prefix}_0.{ext}")
@@ -273,9 +281,17 @@ def audit(root, fileset=None, include_menus=False):
                 changes.append(f"{rel} -> {target}")
             print(f"  {rel} -> {target} ({count} NAV blocks matched)")
             plan[target] = (rel, sha)
-    records, warnings, repairs = plan_managers(
-        root, managers, plan, changes, problems, profiles, exact=not inferred)
-    index_repairs += repairs
+    decision = decide_managers(root, managers, disc_profiles, title_sources,
+                               not inferred and not problems, bool(changes))
+    records, warnings = decision.records, decision.warnings
+    problems.extend(decision.problems)
+    changes.extend(decision.changes)
+    index_repairs += decision.repairs
+    for target, source, sha in decision.actions:
+        if target in plan:
+            problems.append(f"{target}: conflicting manager destinations")
+        else:
+            plan[target] = source, sha
     coverage["missing_manager_folders"] = sorted(
         {prefix.parent for prefix in prefixes.values()} -
         {r["destination"] for r in records if "destination" in r and r.get("title_sets")})

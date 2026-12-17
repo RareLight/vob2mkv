@@ -18,7 +18,7 @@ def snapshot(root):
                 copies={dst: (src, sha.hex()) for dst, (src, sha) in result.plan.items()})
 
 
-def independent(folder, nav=(0, 4, 7, 11)):
+def independent(folder, nav=(0, 4, 6, 11)):
     vts = title(nav)
     pair(folder, "VTS_01_0", vts)
     pair(folder, "VIDEO_TS", manager(vts))
@@ -110,3 +110,20 @@ class Reconstruction(unittest.TestCase):
         for parts in ([], [(0,11)], [(0,9)], [(0,3),(4,10)], [(0,6),(5,10)]):
             self.assertTrue(coverage_issues(mapping, parts))
         self.assertTrue(coverage_issues(Map(Path("A"), True, 10, (0,)), [(0,5),(5,10)]))
+
+    def test_repeatable_manager_decisions(self):
+        from copy import deepcopy
+        from dvd_remux.indexes import collect_evidence
+        from dvd_remux.managers import decide_managers
+        from dvd_remux.placement import title_profile
+        independent(self.root)
+        (self.root/"extras").mkdir()
+        (self.root/"VIDEO_TS.BUP").rename(self.root/"extras/VIDEO_TS.BUP")
+        facts = collect_evidence(self.root)
+        original = deepcopy(facts)
+        profile = title_profile(self.root/"VTS_01_0.IFO", facts.maps)
+        args = (self.root, facts.managers, {Path("."): {1: profile}}, {}, True, False)
+        first = decide_managers(*args)
+        self.assertEqual(first, decide_managers(*args))
+        self.assertEqual(facts, original)
+        self.assertEqual(first.records[0]["status"], "matched")

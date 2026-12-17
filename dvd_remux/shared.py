@@ -60,7 +60,7 @@ def references(data):
     return targets
 
 
-def compatible(root, files, menu, homes, plan):
+def compatible(root, files, menu, homes, title_sources):
     """Require every referenced VTS menu entry on every candidate disc."""
     try:
         if menu:
@@ -72,8 +72,8 @@ def compatible(root, files, menu, homes, plan):
         required = references((root/files["IFO"]).read_bytes())
         if required:
             for home in homes:
-                require(home/"VTS_01_0.VOB" in plan)
-                source, _ = plan[home/"VTS_01_0.IFO"]
+                require(home in title_sources)
+                source = title_sources[home]
                 entries = menus((root/source).read_bytes(), 208)
                 require(required <= {entry for entry, _ in entries})
         return True

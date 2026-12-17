@@ -1,4 +1,5 @@
 """Disc-level DVD Video Manager evidence, independent of MKV track selection."""
+from dataclasses import dataclass
 from collections import Counter, defaultdict
 
 from .analysis import RecoveryError
@@ -45,6 +46,7 @@ def compare_titles(profile, slots):
 
 def pair_split_indexes(root, groups, profiles):
     """Reunite a stray, byte-identical backup with its unique indexed home."""
+    groups = {home: dict(files) for home, files in groups.items()}
     by_hash = defaultdict(list)
     for folder, files in groups.items():
         indexes = files.keys() & {"IFO", "BUP"}
@@ -65,32 +67,41 @@ def pair_split_indexes(root, groups, profiles):
                 compare_titles(profile, slots) is False
                 for home, profile in profiles.items() if home != a):
             groups[a][second] = groups.pop(b)[second]
+    return groups
 
 
-def plan_managers(root, groups, plan, changes, problems, titles=None, *, exact=True):
-    """Preserve local evidence. Relocation needs one corroborated destination."""
-    if not groups:
-        return [], [], 0
-    profiles = defaultdict(dict)
-    for dest, (_, sha) in plan.items():
-        if dest.suffix == ".IFO":
-            profiles[dest.parent][int(dest.name[4:6])] = titles[sha]
+@dataclass(frozen=True)
+class ManagerDecision:
+    records: list
+    warnings: list
+    problems: list
+    changes: list
+    actions: list
+    repairs: int
 
-    pair_split_indexes(root, groups, profiles)
+
+def read_group(root, files):
+    hashes = {ext: digest(root/p, False) for ext, p in files.items()}
+    valid, invalid = {}, {}
+    for ext in ("IFO", "BUP"):
+        if ext in files:
+            try:
+                valid[ext] = read_manager(root/files[ext])
+            except ValueError as exc:
+                invalid[ext] = str(exc)
+    return hashes, valid, invalid
+
+
+def decide_managers(root, groups, profiles, title_sources, exact, changed):
+    """Return assignments without altering source groups or any copy plan."""
+    groups = pair_split_indexes(root, groups, profiles)
+    actions, changes, problems = [], [], []
     records, warnings = [], []
     repairs = 0
     for folder, files in groups.items():
         record = dict(folder=folder, files=sorted(files.values()), status="incomplete", rebuilt=[])
         records.append(record)
-        hashes = {ext: digest(root/p, False) for ext, p in files.items()}
-        valid = {}
-        invalid = {}
-        for ext in ("IFO", "BUP"):
-            if ext in files:
-                try:
-                    valid[ext] = read_manager(root/files[ext])
-                except ValueError as exc:
-                    invalid[ext] = str(exc)
+        hashes, valid, invalid = read_group(root, files)
         record["invalid"] = invalid
         record["hashes"] = {ext: sha.hex() for ext, sha in hashes.items()}
         home = folder
@@ -150,12 +161,12 @@ def plan_managers(root, groups, plan, changes, problems, titles=None, *, exact=T
                     and set(slots) == {1} and set(slots[1].titles) == {1}
                     and slots[1].attributes is not None and all(matches.values())
                     and all(p.parent == folder and profile[1].programs for p, profile in profiles.items())
-                    and shared_manager_compatible(root, files, menu, profiles, plan)):
+                    and shared_manager_compatible(root, files, menu, profiles, title_sources)):
                 record["shared_candidates"] = sorted(profiles)
             elif profiles and home not in profiles:
                 warnings.append(f"{folder}: VIDEO_TS files unassigned, preserving their original location")
         else:
-            if profiles and folder not in profiles and changes and set(files) == {"VOB"}:
+            if profiles and folder not in profiles and (changed or changes) and set(files) == {"VOB"}:
                 raise RecoveryError(f"Cannot place manager {files['VOB']} unambiguously")
             if profiles or invalid:
                 warnings.append(f"{folder}: no readable manager index, preserving surviving files in place")
@@ -175,12 +186,8 @@ def plan_managers(root, groups, plan, changes, problems, titles=None, *, exact=T
                     changes.append(f"{files[ext]} -> {target}")
             else:
                 continue
-            if target in plan:
-                problems.append(f"{target}: conflicting manager destinations")
-                record["status"] = "conflict"
-            else:
-                plan[target] = files[source_ext], hashes[source_ext]
-    return records, warnings, repairs
+            actions.append((target, files[source_ext], hashes[source_ext]))
+    return ManagerDecision(records, warnings, problems, changes, actions, repairs)
 
 
 def place_titles(root, groups, copies, tables, assigned, proposed, problems, incomplete):
