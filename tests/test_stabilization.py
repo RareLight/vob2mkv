@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dvd_remux import cli, diagnostics, playback
+from dvd_remux import cli, diagnostics, playback, workflow
 from dvd_remux.analysis import RecoveryError, Title
 from dvd_remux.authored import attach
 from dvd_remux.fixity import check_manifest
@@ -183,13 +183,13 @@ class Stability(unittest.TestCase):
         self.assertEqual(r["start_ms"], 0)
 
     def test_inventory_changes_stop_publication(self):
-        for stage in ("audit", "remux"):
+        for owner, stage in ((cli, "audit"), (workflow, "remux")):
             other = self.root/"2.VOB"
-            original = getattr(cli, stage)
+            original = getattr(owner, stage)
             def insert(*args, **kwargs):
                 other.write_bytes(self.video)
                 return original(*args, **kwargs)
-            with patch.object(cli, stage, insert), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            with patch.object(owner, stage, insert), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
                 self.assertEqual(cli.main([str(self.root), "--report"]), 1)
             other.unlink()
             self.assertFalse(self.dst.exists())
@@ -310,7 +310,7 @@ class Stability(unittest.TestCase):
             organized.check()
 
     def test_full_disk_rolls_back_evidence_and_media(self):
-        with patch.object(cli, "write_report", side_effect=OSError(28, "No space left")), \
+        with patch.object(workflow, "write_report", side_effect=OSError(28, "No space left")), \
                 redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             self.assertEqual(cli.main([str(self.root), "--report"]), 1)
         self.assertEqual(list(self.root.iterdir()), [self.src])
@@ -400,3 +400,22 @@ class Stability(unittest.TestCase):
             scan.packet(0, n, str(3600*picture), str(3600*(n-5 if 2 <= n <= 4 else n)), "3600", "")
         scan.finish([])
         self.assertEqual([(c.first,c.last,c.dts_only) for c in title.clock_repairs], [(2,4,True)])
+
+    def test_same_media_plan_in_preview_and_execution(self):
+        from dvd_remux import workflow
+        from dvd_remux.discovery import Collection
+        from dvd_remux.indexes import audit
+        from types import SimpleNamespace
+        original = Collection(self.root)
+        result = audit(self.root)
+        args = SimpleNamespace(dry_run=True, recover=True, include_menus=False, output=self.dst,
+                               split_titles=False, strict=False, chapters=True, report=True)
+        def plan():
+            projected = workflow.plan_archive(original, original, result, {}, args, True, [])
+            return [(job.destination, [t.paths for t in job.titles],
+                     [t.clock_repairs for t in job.titles], [d.digest() for d in job.hashes])
+                    for job in projected.jobs]
+        preview = plan()
+        args.dry_run = False
+        self.assertEqual(plan(), preview)
+        self.assertFalse(self.dst.exists())

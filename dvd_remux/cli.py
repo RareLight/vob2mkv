@@ -1,28 +1,23 @@
 import argparse
 import os
-from dataclasses import asdict
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import signal
 import sqlite3
-import tempfile
 
-from .findings import decide
-from .evidence import spool, write_json
+from .workflow import execute_archive, plan_archive, projection, warn
+from .evidence import spool
 
-from .authored import attach
-from .analysis import analyze, media, RecoveryError
-from .verification import inventory, verify
-from .discovery import Collection, discover, digest
-from .fixity import check_manifest, write_manifest
+from .analysis import media, RecoveryError
+from .discovery import Collection
+from .fixity import check_manifest
 from .diagnostics import decode, describe_errors
 from .indexes import audit
 from .organization import CopyAction, build_plan, publish, selected_audit, validate_paths
-from .remux import destination, jobs_for, preflight, remux, staging, validate_media_job
-from .summary import console_messages, decode_totals, organization, remux_summary
+from .remux import destination, preflight, staging
+from .summary import decode_totals, organization, remux_summary
 
 
 def consent(prompt):
@@ -87,14 +82,6 @@ def describe(titles, root, planned):
             print(f"  {s.get('id', '?')} {s['codec_type']} {s['codec_name']} {details}")
 
 
-def warn(notes, strict):
-    for msg in console_messages(notes):
-        print(f"Warning: {msg}", file=sys.stderr)
-
-    if strict:
-        decide(notes, strict=True)
-
-
 def snapshot(paths):
     return [(st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
             for st in (p.stat() for p in paths)]
@@ -102,22 +89,6 @@ def snapshot(paths):
 
 def interrupt(signum, frame):
     raise KeyboardInterrupt
-
-
-def write_report(path, args, audit_result, root, notes, paths=(), titles=(), results=(), excluded=()):
-    report = {
-        "options": vars(args), "inputs": paths, "source_folder": root,
-        "index_audit": audit_result.report(), "excluded": excluded,
-        "skipped": [p for p in paths if not any(p in t.paths for t in titles)],
-        "titles": [{"files": t.paths, "sector_scan": t.sectors, "completeness": t.accounting,
-                    "authored": t.authored, "reason": t.reason, "duration": t.duration,
-                    "clock_repairs": [asdict(c) for c in t.clock_repairs],
-                    "streams": media(t.info), "packets": t.packets} for t in titles],
-        "outputs": results, "warnings": notes
-    }
-    with path.open("w", encoding="utf8") as fp:
-        write_json(fp, report)
-        fp.write("\n")
 
 
 def inspect_archive(path, report):
@@ -207,7 +178,6 @@ def run(argv):
         args.output = destination(name, root)
         original = Collection(root)
         current = original
-        sources = list(original.files)
         result = audit(root, original.files)
         original.check()
         result = choose_sharing(result, args.dry_run)
@@ -228,96 +198,21 @@ def run(argv):
             if set(current.files) != {root / target for target in result.plan}:
                 raise RecoveryError("Unexpected files in organized collection")
             result.organization["verified"] = True
-            sources.extend(current.files)
         elif result.status in ("misplaced", "unresolved", "inferred"):
             notes.extend(result.issues)
             if result.status == "misplaced":
                 print("Previewing the proposed organization using original files.")
-                planned = {root / source: root / "organized" / target
-                           for target, (source, _) in result.plan.items() if target.suffix == ".VOB"}
-        for tool in ("ffmpeg", "ffprobe"):
-            if not shutil.which(tool):
-                raise RecoveryError(f"Missing executable: {tool}")
-        # Reconstructed copies of the same menu are archival duplicates.
-        extra = {root/home/"VIDEO_TS.VOB" for r in result.managers
-                 for home in r.get("inferred_destinations", [])[1:]}
-        paths = discover(root, args.include_menus, notes, planned,
-                         (p for p in current.files if p not in extra))
-        selected = set(paths)
-        if corrected:
-            selected = {original.root / result.plan[p.relative_to(root)][0] for p in paths}
-        excluded = [p for p in original.files if p.suffix.lower() == ".vob" and p not in selected]
-        titles = analyze(paths, notes, args.recover, root, planned)
-        attach(titles, root, result, planned, notes)
-        repair = args.recover or args.repair_clocks
-        output = args.output
-        jobs = jobs_for(titles, output, args.split_titles, args.recover, notes,
-                        beside_sources=name == output.name)
-        warn(notes, args.strict)
-        destinations = list(jobs)
-        if args.report:
-            destinations.append((output.with_suffix(".report.json"), []))
-        manifest = output.with_suffix(".sha256")
-        destinations.append((manifest, []))
-        # Timing ledgers and decoder logs grow with the recording. Fragmented
-        # damage adds one database entry per range at each processing stage.
-        scratch = Path(tempfile.gettempdir())
-        estimate = sum(p.stat().st_size for p in paths) // 50
-        preflight(destinations, args.dry_run, scratch=[(scratch, estimate)])
-        before = len(notes)
-        digests = [inventory(group, repair, notes) for _, group in jobs]
-        for dest, group in jobs:
-            try:
-                validate_media_job(group, args.chapters)
-            except RecoveryError as exc:
-                raise RecoveryError(f"{dest}: {exc}") from exc
-        ranges = sum(len(f["ranges"]) for t in titles for f in t.sectors)
-        if ranges:
-            sizes = {output.with_suffix(".report.json"): ranges * 512} if args.report else {}
-            preflight(destinations, args.dry_run, sizes, [(scratch, estimate + ranges * 320)])
-        describe(titles, root, planned)
-        warn(notes[before:], args.strict)
+                planned = projection(root, result)
+        plan = plan_archive(original, current, result, planned, args, name == args.output.name, notes)
+        describe(plan.titles, root, planned)
+        results = None
         if args.dry_run:
             original.check()
-            remux_summary(result, corrected, paths, len(excluded), titles, jobs,
-                          args.chapters, notes)
-            return 0
-        results = []
-        with staging(destinations) as staged:
-            for path, (dest, group), expected in zip(staged, jobs, digests):
-                before = len(notes)
-                print(f"Remuxing {path.name}", flush=True)
-                remux(group, path, args.chapters, notes)
-                results.append(verify(path, group, args.chapters, expected, args.recover,
-                                      notes, force=args.force))
-                results[-1]["path"] = dest
-                results[-1]["sha256"] = digest(path, False).hex()
-                results[-1]["source_bytes_reconciled"] = all(t.accounting["reconciled"] for t in group)
-                for p in paths:
-                    if not any(p in t.paths for t in titles):
-                        results[-1]["timeline"].append(dict(kind="skipped_source", seconds=None,
-                                                            timestamp=None, file=str(p)))
-                warn(notes[before:], args.strict)
-            hashes = {Path(f["path"]): f["sha256"] for t in titles for f in t.sectors}
-            baseline = {p: hashes.get(p) or digest(p, False).hex() for p in sources}
-            if corrected:
-                for target, (source, expected) in result.plan.items():
-                    if (baseline[original.root / source] != expected.hex()
-                            or baseline[root / target] != expected.hex()):
-                        result.organization["verified"] = False
-                        raise RecoveryError(f"Organized file or original changed: {target}")
-            if args.report:
-                write_report(staged[-2], args, result, root, notes, paths, titles, results, excluded)
-            baseline.update({r["path"]: r["sha256"] for r in results})
-            write_manifest(staged[-1], manifest, baseline,
-                           [(staged[-2], destinations[-2][0])] if args.report else [],
-                           required=[*sources, *paths, *(p for p, _ in destinations[:-1])])
-            original.check()
-            if current is not original:
-                current.check()
-        for dest, _ in destinations:
-            print(f"Created {dest}")
-        remux_summary(result, corrected, paths, len(excluded), titles, jobs,
+        else:
+            results = execute_archive(plan, original, current, result, args, notes)
+            for dest, _ in plan.destinations:
+                print(f"Created {dest}")
+        remux_summary(result, corrected, plan.paths, len(plan.excluded), plan.titles, plan.groups,
                       args.chapters, notes, results)
         return 0
     except KeyboardInterrupt:

@@ -54,3 +54,11 @@ retains global NAV candidates and one sector coverage calculation. Manager
 decisions no longer edit the caller's groups. Tests cover omitted or extra
 files, unsafe paths, copy hashes and nine sources with nine or twelve targets.
 No layout eligibility change at this checkpoint.
+
+## E — Archive workflow
+
+Project checks and 130 tests passed. The CLI owns consent and mode selection.
+Archive planning owns job eligibility, inventory and expected hashes. The
+executor consumes those same job records. Projected sharing uses the first
+approved menu target. Rechecked collisions, PCM rejection, changed inputs
+and failed report publication with the new execution boundary.
