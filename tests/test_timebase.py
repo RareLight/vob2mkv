@@ -32,3 +32,29 @@ class TimeTests(unittest.TestCase):
         for bad in ("3|1|2|3", "3|1|2|3|4|5|K|SHA256:aa", "4|0|0|0|"+sha):
             with self.assertRaises(RecoveryError):
                 list(packets([bad], info, "test", False))
+
+    def test_clock_plan_replay(self):
+        from dvd_remux.clocks import ClockScan
+        streams = [dict(index=2, codec_type="video", codec_name="mpeg2video",
+                        time_base="1/90000")]
+        title = Title([], "test", dict(streams=streams, format=dict(start_time=0)), packets=[100])
+
+        def plan(times):
+            scan = ClockScan(title)
+            for i, tick in enumerate(times):
+                scan.packet(2, i, tick, tick, 3600, "")
+            return scan.plan()
+
+        raw = list(range(0, 180000, 3600))*2
+        first = plan(raw)
+        self.assertEqual(first, plan(raw))
+        correction, = first.corrections
+        self.assertEqual((correction.first, correction.last, correction.ticks), (50, 99, 180000))
+        self.assertFalse(title.clock_repairs)
+        with self.assertRaises(FrozenInstanceError):
+            correction.last = 0
+        self.assertFalse(plan(range(0, 360000, 3600)).corrections)
+        streams.append(dict(index=3, codec_type="subtitle", codec_name="dvd_subtitle"))
+        with self.assertRaisesRegex(RecoveryError, "disagree"):
+            plan(raw)
+        self.assertFalse(title.clock_repairs)

@@ -45,7 +45,7 @@ def inventory(titles, repair_clocks, notes):
         review = SourceReview(title)
         tail = {}
         title.packets = scan(title.url, title.info, label, digests, clocks=clocks, tail=tail, review=review)
-        if clocks and (clocks.jumps or title.clock_repairs):
+        if clocks and (clocks.jumps or clocks.local):
             clocks.finish(notes)
         review.finish(notes)
         if len(titles) > 1:

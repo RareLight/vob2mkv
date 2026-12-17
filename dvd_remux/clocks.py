@@ -1,6 +1,6 @@
 """Plan timestamp changes in source packet order, before Matroska rounding."""
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 from .analysis import RecoveryError, media, seconds
@@ -10,7 +10,7 @@ from .timebase import HZ
 TAPER = 8  # Recover one frame of overlap over eight subsequent frames.
 
 
-@dataclass
+@dataclass(frozen=True)
 class Jump:
     packet: int
     expected: int
@@ -19,7 +19,7 @@ class Jump:
     pts: Optional[int]
 
 
-@dataclass
+@dataclass(frozen=True)
 class Correction:
     stream: int
     kind: str
@@ -50,6 +50,13 @@ class Correction:
         return pts, decay("")
 
 
+@dataclass(frozen=True)
+class ClockPlan:
+    corrections: tuple
+    repaired_duration: Optional[float]
+    findings: tuple
+
+
 class ClockScan:
     """Retain discontinuities and the last packet of each track, not the film."""
 
@@ -61,7 +68,24 @@ class ClockScan:
         self.references = {}
         self.overlaps = {}
         self.decode_only = {}
+        self.local = []
         self.jumps = defaultdict(list)
+
+    def continue_decode(self, idx, n, now, step, presentation, expected):
+        position = self.decode_only[idx]
+        active = self.local[position]
+        if self.previous[idx][0] != n-1 or not self.previous[idx][2] or not step:
+            raise RecoveryError(f"{self.label}: missing decode-clock anchor on stream {idx}")
+        if abs(now - expected) <= 1:
+            del self.decode_only[idx]
+        elif (abs(now + active.ticks - expected) <= 1 and
+              presentation is not None and presentation >= expected-1 and
+              presentation-expected <= 16*step):
+            now += active.ticks
+            self.local[position] = replace(active, last=n)
+        else:
+            raise RecoveryError(f"{self.label}: ambiguous decode-clock repair on stream {idx}")
+        return now
 
     def packet(self, idx, n, pts, dts, duration, flags):
         if dts == "N/A":
@@ -75,19 +99,9 @@ class ClockScan:
             # An intact presentation cadence can outlive a damaged run of
             # DTS values. Correct decoding alone until the old clock resumes.
             expected = before + length
-            active = self.decode_only.get(idx)
+            active = idx in self.decode_only
             if active:
-                if packet != n-1 or not length or not step:
-                    raise RecoveryError(f"{self.label}: missing decode-clock anchor on stream {idx}")
-                if abs(now - expected) <= 1:
-                    del self.decode_only[idx]
-                elif (abs(now + active.ticks - expected) <= 1 and
-                      presentation is not None and presentation >= expected-1 and
-                      presentation-expected <= 16*step):
-                    now += active.ticks
-                    active.last = n
-                else:
-                    raise RecoveryError(f"{self.label}: ambiguous decode-clock repair on stream {idx}")
+                now = self.continue_decode(idx, n, now, step, presentation, expected)
             delta = now - before
             # In a reordered GOP, intact B pictures can present at the
             # corrected decode time, and references can present later. Only
@@ -104,14 +118,14 @@ class ClockScan:
                 if track.get("time_base") != "1/90000":
                     raise RecoveryError(f"{self.label}: uncertain decode time base")
                 fix = Correction(idx, "glitch", n, n, expected-now, dts_only=True)
-                self.decode_only[idx] = fix
-                self.title.clock_repairs.append(fix)
+                self.decode_only[idx] = len(self.local)
+                self.local.append(fix)
                 now = expected
                 delta = length
             prior = self.overlaps.pop(idx, None)
-            if prior and n == packet + 1 and delta == length + prior.ticks:
+            if prior is not None and n == packet + 1 and delta == length + self.local[prior].ticks:
                 # One bad timestamp, followed immediately by the original cadence.
-                prior.last = prior.first
+                self.local[prior] = replace(self.local[prior], last=self.local[prior].first)
             overlap = -HZ <= delta <= 0 and track["codec_name"] == "mpeg2video"
             if abs(delta) > HZ or overlap:
                 if (track.get("time_base") != "1/90000" or packet != n - 1
@@ -123,16 +137,16 @@ class ClockScan:
                     # A reordered reference picture is displayed after its B frames.
                     span = (TAPER * shift + step - 1) // step
                     ref = self.references.get(idx) if presentation is None else None
-                    self.overlaps[idx] = Correction(
-                        idx, "overlap", n, n + span, shift, step=step, reference=ref)
-                    self.title.clock_repairs.append(self.overlaps[idx])
+                    self.overlaps[idx] = len(self.local)
+                    self.local.append(Correction(
+                        idx, "overlap", n, n + span, shift, step=step, reference=ref))
                 else:
                     self.jumps[idx].append(Jump(n, before + length, now, step, presentation))
         if "K" in flags or presentation is None:
             self.references[idx] = n
         self.previous[idx] = (n, now, step, presentation)
 
-    def classify(self, idx, jumps):
+    def classify(self, idx, jumps, corrections):
         """A jump that promptly returns to the old cadence is a local glitch."""
         resets = []
         i = 0
@@ -146,7 +160,7 @@ class ClockScan:
                 if span <= HZ and abs(back.dts - jump.expected - span) <= 2 * jump.duration:
                     # A damaged video DTS can have an intact presentation timestamp.
                     keep_pts = (jump.pts is not None and abs(jump.pts - jump.expected) < HZ)
-                    self.title.clock_repairs.append(Correction(
+                    corrections.append(Correction(
                         idx, "glitch", jump.packet, back.packet - 1, shift, keep_pts))
                     i += 1
                     continue
@@ -155,9 +169,12 @@ class ClockScan:
             resets.append(jump)
         return resets
 
-    def finish(self, notes):
+    def plan(self):
         title = self.title
-        resets = [self.classify(idx, self.jumps[idx]) for idx in self.tracks]
+        corrections = list(self.local)
+        notes = []
+        duration = None
+        resets = [self.classify(idx, self.jumps.get(idx, ()), corrections) for idx in self.tracks]
         if any(resets):
             # Only rebase a sustained reset shared by all continuous tracks.
             # Use the longest interval so no track overlaps the preceding part.
@@ -173,24 +190,33 @@ class ClockScan:
                 shift = max(offsets)
                 total += shift
                 for idx, jump, count in zip(self.tracks, group, title.packets):
-                    title.clock_repairs.append(Correction(
+                    corrections.append(Correction(
                         idx, "reset", jump.packet, count - 1, shift))
             start = seconds(title.info, "start_time")
             if start is None:
                 raise RecoveryError(f"{self.label}: unknown starting clock")
             end = max((pts if pts is not None else dts) + step
                       for _, dts, step, pts in self.previous.values())
-            title.repaired_duration = (end + total) / HZ - start
+            duration = (end + total) / HZ - start
 
-        for idx, count in zip(self.tracks, title.packets):
-            changes = [c for c in title.clock_repairs if c.stream == idx]
+        limits = dict(zip(self.tracks, title.packets))
+        corrections = tuple(replace(c, last=min(c.last, limits[c.stream] - 1))
+                            for c in corrections)
+        for idx in self.tracks:
+            changes = [c for c in corrections if c.stream == idx]
             if changes:
-                for c in changes:
-                    c.last = min(c.last, count - 1)
                 notes.append(f"{self.label}: stream {idx} clock repair: "
                              f"{sum(c.kind == 'glitch' for c in changes)} glitches, "
                              f"{sum(c.kind == 'reset' for c in changes)} resets, "
                              f"{sum(c.kind == 'overlap' for c in changes)} overlaps")
+        return ClockPlan(corrections, duration, tuple(notes))
+
+    def finish(self, notes):
+        plan = self.plan()
+        self.title.clock_repairs = list(plan.corrections)
+        if plan.repaired_duration is not None:
+            self.title.repaired_duration = plan.repaired_duration
+        notes.extend(plan.findings)
 
 
 def clock_filters(titles):
