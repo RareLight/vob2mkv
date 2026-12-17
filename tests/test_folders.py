@@ -197,7 +197,8 @@ class FolderTests(unittest.TestCase):
         t = Title([], "start", dict(streams=[video,audio]), packets=[1,1])
         review = SourceReview(t)
         for n in range(10):
-            review.packet(audio,n,["2","0",str(3780*n),"2880","80","N/A"])
+            from dvd_remux.analysis import SourcePacket
+            review.packet(audio, SourcePacket(2, 1, n, b"", "0", str(3780*n), "2880", "80", "N/A", ""))
         self.assertEqual(t.events[0]["kind"],"source_cadence_drift")
         t.events.clear()
         times = Timeline([t,t])

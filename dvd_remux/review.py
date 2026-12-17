@@ -12,6 +12,7 @@ from itertools import groupby
 
 from .evidence import Rows, rows
 from .analysis import media, seconds
+from .timebase import HZ, ticks_to_ms
 from .timing import expected_pts
 from .diagnostics import timestamp
 from .sectors import inspect, reconcile, SIZE
@@ -43,7 +44,7 @@ class Cadence:
                 self.elapsed += int(step)
             return
         now = int(pts)
-        if self.last is not None and abs(now-self.last) > 90000:
+        if self.last is not None and abs(now-self.last) > HZ:
             self.flush()
         self.last = now
         heapq.heappush(self.buffer, (now, int(step)))
@@ -58,7 +59,7 @@ class Cadence:
         now, step = heapq.heappop(self.buffer)
         if self.expected is not None:
             diff = now - self.expected
-            if abs(diff) > 90000:
+            if abs(diff) > HZ:
                 self.changes.append((self.elapsed, None))
             elif diff:
                 self.error += diff
@@ -90,8 +91,8 @@ def excursions(video, audio, track):
         delta = abs(values[1] - values[0] - baseline)
         if rebase or delta <= 1800:
             if start is not None and t > start:
-                yield dict(track=track, peak_ms=round(peak/90, 3), start_ms=start/90,
-                           end_ms=t/90, confidence=confidence)
+                yield dict(track=track, peak_ms=round(ticks_to_ms(peak), 3), start_ms=ticks_to_ms(start),
+                           end_ms=ticks_to_ms(t), confidence=confidence)
             if rebase:
                 baseline = values[1] - values[0]
             start, peak = None, 0
@@ -100,8 +101,8 @@ def excursions(video, audio, track):
                 start = t
             peak = max(peak, delta)
     if start is not None:
-        yield dict(track=track, peak_ms=round(peak/90, 3), start_ms=start/90,
-                   end_ms=end/90, confidence=confidence)
+        yield dict(track=track, peak_ms=round(ticks_to_ms(peak), 3), start_ms=ticks_to_ms(start),
+                   end_ms=ticks_to_ms(end), confidence=confidence)
 
 
 class SourceReview:
@@ -133,42 +134,43 @@ class SourceReview:
                     item, file=file["path"], location="next media packet")
             offset += file["size"]
 
-    def packet(self, stream, number, fields):
+    def packet(self, stream, packet):
+        number = packet.number
         idx = stream["index"]
-        size, pos = fields[4:6]
+        size, pos = packet.size, packet.position
         self.demux[stream.get("id", str(idx))] += int(size)
         if stream["codec_type"] == "subtitle":
             return
         if idx not in self.cadence:
             self.cadence[idx] = Cadence(stream["codec_type"] == "video")
-        self.cadence[idx].add(fields[1], fields[3])
+        self.cadence[idx].add(packet.pts_ticks, packet.duration_ticks)
         if pos != "N/A":
-            if (self.chapters and stream["codec_type"] == "video" and fields[1] != "N/A"
+            if (self.chapters and stream["codec_type"] == "video" and packet.pts_ticks != "N/A"
                     and self.chapters[0]*SIZE <= int(pos)):
                 self.chapters.popleft()
-                self.stamps.append((idx, number, int(fields[1]), int(fields[2]) if fields[2] != "N/A" else int(fields[1])))
+                self.stamps.append((idx, number, int(packet.pts_ticks), int(packet.dts_ticks) if packet.dts_ticks != "N/A" else int(packet.pts_ticks)))
             while self.next_range and self.next_range[0] <= int(pos):
                 _, item = self.next_range
                 self.next_range = next(self.pending, None)
                 self.title.events.append(dict(item, stream=idx, packet=number))
-        if fields[2] == "N/A" or fields[3] == "N/A":
+        if packet.dts_ticks == "N/A" or packet.duration_ticks == "N/A":
             self.last.pop(idx, None)
             return
-        now = int(fields[2])
+        now = int(packet.dts_ticks)
         if idx in self.last:
             diff = now - self.last[idx]
             if abs(diff) >= 1800:  # Flag at least 20 ms of unaccounted decode time.
                 self.steps += 1
                 self.title.events.append(dict(kind="source_clock_step", stream=idx,
-                                              packet=number, change_ms=round(diff/90, 3)))
+                                              packet=number, change_ms=round(ticks_to_ms(diff), 3)))
                 self.residual[idx] = 0
             else:
                 self.residual[idx] += diff
                 if abs(self.residual[idx]) >= 7200:
                     self.title.events.append(dict(kind="source_cadence_drift", stream=idx,
-                                                  packet=number, change_ms=round(self.residual[idx]/90, 3)))
+                                                  packet=number, change_ms=round(ticks_to_ms(self.residual[idx]), 3)))
                     self.residual[idx] = 0
-        self.last[idx] = now + int(fields[3])
+        self.last[idx] = now + int(packet.duration_ticks)
 
     def finish(self, notes):
         t = self.title
@@ -176,7 +178,7 @@ class SourceReview:
             t.events.append(dict(self.next_range[1], location="no following packet"))
         t.events.extend(dict(item, location="no following packet") for _, item in self.pending)
         t.events.extend(dict(kind="clock_" + c.kind, stream=c.stream, packet=c.first,
-                             shift_ms=round(c.ticks/90, 3), last_packet=c.last)
+                             shift_ms=round(ticks_to_ms(c.ticks), 3), last_packet=c.last)
                         for c in t.clock_repairs)
         if t.authored.get("chapter_sectors"):
             times = [0]

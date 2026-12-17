@@ -3,7 +3,9 @@ import json
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
+
+from .timebase import WRAP_TICKS, ticks_to_seconds
 
 
 class RecoveryError(Exception):
@@ -55,7 +57,7 @@ def probe(paths):
     return json.loads(result.stdout)
 
 
-CLOCK = 2**33 / 90000  # MPEG PTS wrap period, in seconds
+CLOCK = ticks_to_seconds(WRAP_TICKS)  # MPEG PTS wrap period, in seconds
 MEDIA = ("video", "audio", "subtitle")
 PARAMETERS = ("codec_type", "codec_name", "width", "height", "sample_aspect_ratio",
               "sample_rate", "channels", "channel_layout", "pix_fmt")
@@ -151,11 +153,69 @@ def analyze(paths, notes, recover=False, root=None, planned=None):
     return groups
 
 
+class SourcePacket(NamedTuple):
+    index: int
+    track: int
+    number: int
+    digest: bytes
+    pts_ticks: str
+    dts_ticks: str
+    duration_ticks: str
+    size: str
+    position: str
+    flags: str
+
+
+class OutputPacket(NamedTuple):
+    index: int
+    track: int
+    number: int
+    digest: bytes
+    pts_seconds: str
+    dts_seconds: str
+    duration_seconds: str
+
+
+def packets(lines, info, label, output):
+    """Preserve FFprobe's N/A sentinel. Never count NAV as a mapped track."""
+    known = {s["index"] for s in info["streams"]}
+    tracks = {s["index"]: i for i, s in enumerate(media(info))}
+    counts = [0] * len(tracks)
+    record = OutputPacket if output else SourcePacket
+    for line in lines:
+        fields = line.strip().split("|")
+        if not fields[0].isdigit():
+            continue
+        idx = int(fields[0])
+        if idx not in known:
+            raise RecoveryError(f"{label}: late stream {idx} outside probe window")
+        if idx not in tracks:
+            continue
+        track = tracks[idx]
+        if len(fields) < (5 if output else 8) or not fields[-1].startswith("SHA256:"):
+            raise RecoveryError(f"{label}: missing packet digest on stream {idx}")
+        try:
+            digest = bytes.fromhex(fields[-1][7:])
+            if len(digest) != 32:
+                raise ValueError
+            for value in fields[1:4]:
+                if value != "N/A":
+                    float(value) if output else int(value)
+            if not output:
+                int(fields[4])
+                if fields[5] != "N/A":
+                    int(fields[5])
+        except ValueError as exc:
+            raise RecoveryError(f"{label}: invalid packet on stream {idx}") from exc
+        yield record(idx, track, counts[track], digest, *fields[1:4 if output else 7])
+        counts[track] += 1
+
+
 def scan(url, info, label, hashes, output=False, clocks=None, timing=None, tail=None, review=None):
     """Scan to EOF with bounded memory. Short probing alone misses late tracks."""
-    streams = {s["index"]: s for s in info["streams"]}
-    counts, previous = {}, {}
-    indices = [s["index"] for s in media(info)]
+    tracks = media(info)
+    counts = [0] * len(tracks)
+    previous = {}
     cmd = ["ffprobe", "-v", "fatal", "-protocol_whitelist", "file,concat",
            "-probesize", "100M", "-analyzeduration", "100M"]
     if not output:
@@ -166,35 +226,30 @@ def scan(url, info, label, hashes, output=False, clocks=None, timing=None, tail=
     cmd += ["-show_entries", fields_wanted, "-of", "compact=p=0:nk=1", url]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
         try:
-            for line in proc.stdout:
-                fields = line.strip().split("|")
-                if not fields[0].isdigit():
-                    continue
-                idx = int(fields[0])
-                if idx not in streams:
-                    raise RecoveryError(f"{label}: late stream {idx} outside probe window")
-                kind = streams[idx]["codec_type"]
-                if kind not in MEDIA:
-                    continue
-                counts[idx] = counts.get(idx, 0) + 1
-                if not fields[-1].startswith("SHA256:"):
-                    raise RecoveryError(f"{label}: missing packet digest on stream {idx}")
-                track = indices.index(idx)
-                hashes[track].update(bytes.fromhex(fields[-1][7:]))
+            for packet in packets(proc.stdout, info, label, output):
+                idx, track = packet.index, packet.track
+                stream = tracks[track]
+                counts[track] += 1
+                hashes[track].update(packet.digest)
                 if review is not None and not output:
-                    review.packet(streams[idx], counts[idx]-1, fields)
-                if kind == "subtitle":
+                    review.packet(stream, packet)
+                if stream["codec_type"] == "subtitle":
                     continue
-                if tail is not None and fields[2] != "N/A" and fields[3] != "N/A":
-                    tail[idx] = fields[1:4]
-                if timing is not None:
-                    timing.check(track, fields[1])
-                    if review is not None and fields[1] != "N/A":
-                        review.check(track, float(fields[1]), float(fields[3]) if fields[3] != "N/A" else 0)
-                if clocks is not None:
-                    clocks.packet(idx, counts[idx] - 1, *fields[1:4], fields[6])
-                elif fields[2] != "N/A":
-                    now = float(fields[2]) if output else int(fields[2]) / 90000
+                if output:
+                    pts, dts, duration = packet.pts_seconds, packet.dts_seconds, packet.duration_seconds
+                    if timing is not None:
+                        timing.check(track, pts)
+                        if review is not None and pts != "N/A":
+                            review.check(track, float(pts), float(duration) if duration != "N/A" else 0)
+                else:
+                    pts, dts, duration = packet.pts_ticks, packet.dts_ticks, packet.duration_ticks
+                    if tail is not None and "N/A" not in (dts, duration):
+                        tail[idx] = (pts, dts, duration)
+                    if clocks is not None:
+                        clocks.packet(idx, packet.number, pts, dts, duration, packet.flags)
+                        continue
+                if dts != "N/A":
+                    now = float(dts) if output else ticks_to_seconds(int(dts))
                     if now < previous.get(idx, now) - (0 if output else 1):
                         hint = "" if output else ". Try --recover --dry-run"
                         raise RecoveryError(f"{label}: internal clock reset on stream {idx}{hint}")
@@ -206,6 +261,6 @@ def scan(url, info, label, hashes, output=False, clocks=None, timing=None, tail=
             raise
         if proc.wait():
             raise RecoveryError(f"Failed to scan {label}")
-    if any(not counts.get(i) for i in indices):
+    if not all(counts):
         raise RecoveryError(f"{label}: empty media track")
-    return [counts[i] for i in indices]
+    return counts

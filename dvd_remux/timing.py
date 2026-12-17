@@ -5,7 +5,8 @@ import subprocess
 import tempfile
 
 from .analysis import RecoveryError, media
-from .clocks import HZ, TAPER
+from .clocks import TAPER
+from .timebase import HZ
 from .remux import playlist
 
 STAMP = struct.Struct("<dd")

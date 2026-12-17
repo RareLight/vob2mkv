@@ -5,7 +5,8 @@ from typing import Optional
 
 from .analysis import RecoveryError, media, seconds
 
-HZ = 90000  # MPEG program stream clock
+from .timebase import HZ
+
 TAPER = 8  # Recover one frame of overlap over eight subsequent frames.
 
 

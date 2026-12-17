@@ -3,6 +3,7 @@ import re
 import subprocess
 import tempfile
 
+from .timebase import playback_ms
 from .analysis import RecoveryError, seconds
 
 
@@ -39,7 +40,7 @@ def locations(lines, info):
         if line.startswith("packet|"):
             _, index, pts, *_ = line.strip().split("|")
             idx = int(index)
-            ms = None if pts == "N/A" else max(0, round(float(pts)*1000) - origin)
+            ms = None if pts == "N/A" else playback_ms(float(pts), origin)
         elif line.startswith("frame"):
             # Diagnostics after a frame (e.g. at EOF) have no reliable packet.
             idx = ms = None
