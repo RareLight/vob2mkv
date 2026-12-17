@@ -1,0 +1,78 @@
+"""Synthetic DVD contracts independent of mount point and enumeration order."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from dvd_remux.indexes import audit
+from .test_indexes import index, part
+from .test_placement import pair, manager, title
+from .test_shared import shared_pair
+
+
+def snapshot(root):
+    result = audit(root)
+    return dict(status=result.status, issues=result.issues, warnings=result.warnings,
+                placements=result.title_placement, repairs=result.index_repairs,
+                coverage=result.organization, offers=[m["shared_candidates"]
+                for m in result.managers if m.get("shared_candidates")],
+                copies={dst: (src, sha.hex()) for dst, (src, sha) in result.plan.items()})
+
+
+def independent(folder, nav=(0, 4, 7, 11)):
+    vts = title(nav)
+    pair(folder, "VTS_01_0", vts)
+    pair(folder, "VIDEO_TS", manager(vts))
+    (folder/"VTS_01_1.VOB").write_bytes(part(0, 12, nav))
+
+
+class Reconstruction(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_audit_contract(self):
+        root = self.root
+        nav = list(range(0, 120, 2))
+        vob = root/"VTS_01_1.VOB"
+        vob.write_bytes(part(0, 120, nav))
+        self.assertEqual(snapshot(root)["status"], "unavailable")
+        pair(root, "VTS_01_0", index(120, nav))
+        preview = audit(root)
+        self.assertFalse(preview.organization["verified"])
+        self.assertEqual(preview.status, "passed")
+        self.assertEqual(preview.organization["covered_files"], 3)
+        vob.write_bytes(part(0, 120, nav[1:]))
+        self.assertEqual(snapshot(root)["status"], "inferred")
+        vob.rename(root/"stray.VOB")
+        (root/"VTS_01_0.IFO").write_bytes(b"broken")
+        result = snapshot(root)
+        self.assertEqual((result["status"], result["repairs"]), ("misplaced", 1))
+        self.assertIn(Path(".originals/VTS_01_0.IFO"), result["copies"])
+        (root/"stray.VOB").write_bytes(part(0, 120, nav[:4]))
+        unresolved = audit(root)
+        self.assertFalse(unresolved.plan)
+        self.assertEqual(unresolved.status, "unresolved")
+
+    def test_split_backup_and_lowercase_manager(self):
+        independent(self.root)
+        (self.root/"other").mkdir()
+        (self.root/"VTS_01_0.BUP").rename(self.root/"other/VTS_01_0.BUP")
+        (self.root/"VIDEO_TS.IFO").rename(self.root/"video_ts.ifo")
+        copies = snapshot(self.root)["copies"]
+        self.assertEqual(copies[Path("VIDEO_TS.IFO")][0], Path("video_ts.ifo"))
+        self.assertEqual(copies[Path("VTS_01_0.BUP")][0], Path("other/VTS_01_0.BUP"))
+
+    def test_layout_baseline(self):
+        root = self.root
+        shared_pair(root)
+        counts = [len(snapshot(root)["offers"])]
+        for disc in ("A", "B"):
+            folder = root/disc
+            (folder/"VIDEO_TS").mkdir()
+            for p in folder.glob("*.*"):
+                p.rename(folder/"VIDEO_TS"/p.name)
+        counts.append(len(snapshot(root)["offers"]))
+        independent(root/"C")
+        counts.append(len(snapshot(root)["offers"]))
+        self.assertEqual(counts, [1, 0, 0])

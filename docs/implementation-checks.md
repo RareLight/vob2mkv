@@ -1,0 +1,30 @@
+# Implementation checks
+
+Local synthetic validation for the [implementation plan](superpowers/plans/2026-12-16-dvd-reconstruction-refactor.md).
+Use the release checklist for real-media validation.
+
+## A — Reference
+
+At f9cf1c4 on macOS with Python 3.9.6 and FFmpeg and FFprobe 9.1, all
+110 original tests passed in 44 s. The expanded reference passed 9 DVD
+and 70 media tests in a temporary path with spaces. Independent red cases
+reproduced a false split in an 800–5000 ms drift interval at 1600 ms,
+a successful dry run for unsupported PCM reset repair and missing timeline
+events for both split report locations.
+
+Raw AST function spans and conditional counts (lines / If nodes) were
+cli.run 172 / 25, indexes.audit 190 / 29, managers.plan_managers 114 / 26,
+verification.verify 107 / 24, playback.prepare 117 / 10 and convert 113 / 17.
+The mixed-disc path checks coverage in both indexes and managers. The CLI
+and verifier share acceptance decisions, and playback mixes alignment,
+assessment and rendering in prepare. Keep independent verification while
+removing duplicated decisions. No compatibility adapters added.
+
+Fresh processes audited 2, 8 and 32 discs of 48 sectors each with four
+NAV blocks, either distinct or identical. At 32 discs, unique maps passed
+in 17 ms and repeated maps remained unresolved in 14 ms, both under 23 MiB
+peak RSS. Mono audio with 10,000 frames of 1,536 samples and every 100th
+or second frame absent took 0.09 / 0.46 s, under 25 MiB RSS and 176 MiB
+of logical PCM storage. Reading sibling reports with 32 / 512 MiB of
+unrelated 1 KiB JSON strings took 0.05 / 0.91 s at 128 / 1736 MiB RSS.
+These are comparisons for this machine, not release thresholds.

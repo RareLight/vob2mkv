@@ -230,7 +230,12 @@ class Stability(unittest.TestCase):
         (second/"2.VOB").write_bytes(self.video)
         self.run_app("--split-titles", "--report")
         manifest = self.dst.with_suffix(".sha256")
-        self.assertEqual(len(self.report()["outputs"]), 2)
+        outputs = self.report()["outputs"]
+        self.assertEqual(len(outputs), 2)
+        for i, result in enumerate(outputs, 1):
+            self.assertEqual(result["file"], f"output.title-{i:02}.mkv")
+            self.assertEqual(result["source_hashes"], result["output_hashes"])
+            self.assertEqual(result["timing"]["checked_packets"], result["packets"])
         with redirect_stdout(StringIO()):
             check_manifest(manifest)
         for line in manifest.read_text().splitlines():

@@ -78,6 +78,8 @@ class SelectiveAudio(unittest.TestCase):
                 self.assertEqual(result["retained_suspect_samples"], 1536)
                 self.assertEqual(result["mutes"], [])
                 self.assertEqual(result["bits"], bits)
+                from dvd_remux.fixity import check_manifest
+                check_manifest(out.with_suffix(".sha256"))
                 self.assertEqual(result["start_ms"], 33)
                 self.assertTrue(result["video_verified"] and result["pcm_verified"])
             self.assertEqual(src.read_bytes(), data)

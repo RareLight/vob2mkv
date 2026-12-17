@@ -28,6 +28,26 @@ def menus(entry, chain):
     return data.ljust(SECTOR, b"\0")
 
 
+def shared_pair(root, video=b""):
+    root.mkdir(parents=True, exist_ok=True)
+    size = len(video)//SECTOR
+    for folder, nav in (("A", [0, 2, 6, 9]), ("B", [0, 3, 6, 10])):
+        vts = title(nav, length=12+size)
+        pair(root/folder, "VTS_01_0", vts)
+        (root/folder/"part.VOB").write_bytes(part(0, 12, nav)+video)
+    info = manager(vts, starts=[100])
+    first = commands("7100000100000000", "3006000000420000")
+    struct.pack_into(">II", info, 128, 1023+len(first), 1024)
+    info[1024:1024+len(first)] = first
+    info += menus(0x82, commands("3002000000010000"))
+    info += index(2+size, [0])[SECTOR:]
+    for offset, value in ((12, 13+size), (28, 5), (192, 6), (200, 3), (216, 4), (220, 5)):
+        struct.pack_into(">I", info, offset, value)
+    pair(root, "VIDEO_TS", info)
+    (root/"VIDEO_TS.VOB").write_bytes(part(0, 2, [0])+video)
+    return info
+
+
 class SharedManagerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -40,21 +60,7 @@ class SharedManagerTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.dest = self.root/"organized"
-        size = len(self.video)//SECTOR
-        for folder, nav in (("A", [0, 2, 6, 9]), ("B", [0, 3, 6, 10])):
-            vts = title(nav, length=12+size)
-            pair(self.root/folder, "VTS_01_0", vts)
-            (self.root/folder/"part.VOB").write_bytes(part(0, 12, nav)+self.video)
-        self.info = manager(vts, starts=[100])
-        first = commands("7100000100000000", "3006000000420000")
-        struct.pack_into(">II", self.info, 128, 1023+len(first), 1024)
-        self.info[1024:1024+len(first)] = first
-        self.info += menus(0x82, commands("3002000000010000"))
-        self.info += index(2+size, [0])[SECTOR:]
-        for offset, value in ((12, 13+size), (28, 5), (192, 6), (200, 3), (216, 4), (220, 5)):
-            struct.pack_into(">I", self.info, offset, value)
-        pair(self.root, "VIDEO_TS", self.info)
-        (self.root/"VIDEO_TS.VOB").write_bytes(part(0, 2, [0])+self.video)
+        self.info = shared_pair(self.root, self.video)
 
     def run_cli(self, *args, answer="y\ny\n"):
         proc = subprocess.run([sys.executable, str(CLI), str(self.root), "--recover", *args],

@@ -296,6 +296,7 @@ class FolderTests(unittest.TestCase):
         self.assertIn("Run summary — 1 picture replaced", log)
         result = json.loads((self.root/"archive.concealed.report.json").read_text())
         self.assertEqual(result["verified_frames"],50)
+        self.assertEqual(probe(self.root/"archive.concealed.mkv")["streams"][0]["codec_name"], "ffv1")
         self.assertEqual(result["timeline"][0]["replacement_frame"],14)
         self.assertAlmostEqual(result["timeline"][0]["seconds"], float(v["pts_time"])-5, delta=.01)
         self.assertEqual(src.read_bytes(),data)

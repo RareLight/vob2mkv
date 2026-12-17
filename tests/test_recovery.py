@@ -498,6 +498,8 @@ class Media(unittest.TestCase):
         result = verify(self.output, titles, False, hashes, True, [], force=True)
         self.assertEqual(result["status"], "damaged")
         self.assertIn("SHA-256 mismatch", result["forced_mismatches"][0])
+        self.assertTrue(result["checks"]["forced"])
+        self.assertEqual(result["checks"]["payload"], "mismatch")
 
     def test_force_missing_packet_reports_incomplete_timing(self):
         from dvd_remux.analysis import analyze, RecoveryError
