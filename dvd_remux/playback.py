@@ -11,10 +11,9 @@ import tempfile
 from .analysis import RecoveryError
 from .diagnostics import audio_options, origin_ms
 from .remux import destination, preflight, staging
-from .fixity import write_manifest
 from .discovery import digest
-from .evidence import spool, write_json
-from .review import event, inherit_timeline
+from .evidence import spool
+from .review import event, finish_derivative
 from .summary import count
 
 from .audio_repair import align_frames, detect, edited_samples, prepare, RATE, FRAME
@@ -87,6 +86,77 @@ def audio_storage(samples, channels, bits, packets):
     return raw * (bits // 8), raw * (12 + bits // 8) + 192 * packets
 
 
+def subtitle_hash(path):
+    """Hash subtitle packets separately so interleaving cannot mask track changes."""
+    streams = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "s", "-show_streams", "-show_data_hash",
+        "sha256", "-of", "json", str(path)], timeout=90))["streams"]
+    result = []
+    for i, stream in enumerate(streams):
+        cmd = ["ffprobe", "-v", "error", "-select_streams", f"s:{i}", "-show_entries",
+               "packet=pts_time,data_hash", "-show_data_hash", "sha256", "-of", "compact", str(path)]
+        sha = hashlib.sha256()
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+            for line in proc.stdout:
+                sha.update(line)
+            if proc.wait():
+                raise RecoveryError("Failed to verify playback subtitles")
+        result.append((stream["codec_name"], stream.get("extradata_hash"), sha.digest()))
+    return result
+
+
+def encode_audio(src, dst, bits, rate, channels, layout, first):
+    folder = dst.parent
+    fmt = f"s{bits}le"
+    sound = folder / "prepared.raw"
+    raw = ["-ar", rate, "-ac", channels]
+    if layout and layout != "unknown":
+        raw.extend(["-channel_layout", layout])
+    filters = ["-af", "aresample=osf=s16:dither_method=triangular"] if bits == 16 else []
+    subprocess.run(ffmpeg("-f", "f32le", *raw, "-i", folder / "aligned.pcm",
+                          *filters, "-f", fmt, sound), check=True, timeout=7200)
+    subprocess.run(ffmpeg("-copyts", "-i", src, "-f", fmt, *raw, "-i", sound,
+                          "-map", "0:v", "-map", "1:a", "-map", "0:s?", "-map_metadata:s:a:0", "0:s:a:0",
+                          "-c:v", "copy", "-c:s", "copy", "-c:a", "flac",
+                          "-af", f"asetpts=PTS+{first}", dst), check=True, timeout=7200)
+    return sound
+
+
+def verify_playback(src, dst, sound, bits, rate, channels, layout, times, lengths, probe):
+    fmt = f"s{bits}le"
+    ms = rate//1000
+    output_audio = json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","a:0",
+                             "-show_streams","-of","json",str(dst)]))["streams"][0]
+    if (output_audio.get("codec_name") != "flac" or int(output_audio.get("bits_per_raw_sample", 0)) != bits
+            or output_audio["channels"] != channels or int(output_audio["sample_rate"]) != rate
+            or (channels > 2 and output_audio.get("channel_layout") != layout)):
+        raise RecoveryError("Audio channel layout or sample rate changed")
+    if video_hash(src) != video_hash(dst):
+        raise RecoveryError("Playback video payload or timestamps changed")
+    if subtitle_hash(src) != subtitle_hash(dst):
+        raise RecoveryError("Playback subtitle payload or timestamps changed")
+    count = (sound.parent/"aligned.pcm").stat().st_size // (4*channels)
+    if sound.stat().st_size != count*channels*(bits//8):
+        raise RecoveryError("Prepared audio sample count changed")
+    with sound.open("rb") as pcm:
+        digest = hashlib.sha256()
+        for block in iter(lambda: pcm.read(1024**2), b""):
+            digest.update(block)
+    decoded = subprocess.check_output(ffmpeg("-xerror", "-i", dst, "-map", "0:a",
+                                             "-c:a", f"pcm_{fmt}", "-f", "hash", "-"), timeout=7200)
+    if decoded.strip() != b"SHA256=" + digest.hexdigest().encode():
+        raise RecoveryError("FLAC samples changed during encoding")
+    now = times[0] // ms
+    for line in subprocess.check_output(probe + [str(dst)], text=True).splitlines():
+        start, length = map(int, line.split(","))
+        if abs(start - now) > 1:
+            raise RecoveryError("Playback audio timing mismatch")
+        now = start + length
+    if abs(now * ms - times[-1] - lengths[times[-1]]) > 2*ms:
+        raise RecoveryError("Playback audio duration changed")
+    return count, digest.hexdigest()
+
+
 def convert(src, dst, bits):
     info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-show_format",
                                                "-of", "json", str(src)]))
@@ -124,41 +194,9 @@ def convert(src, dst, bits):
     kept, mutes, joins = prepare(folder, times, channels, {t:v[0] for t,v in clean.items()},
                                  {t:v[0] for t,v in alt.items()}, lengths, bridges, rate,
                                  overlaps if codec.startswith("pcm") else None, edits)
-    fmt = f"s{bits}le"
-    sound = folder / "prepared.raw"
-    raw = ["-ar", rate, "-ac", channels]
-    if layout and layout != "unknown":
-        raw.extend(["-channel_layout", layout])
-    filters = ["-af", "aresample=osf=s16:dither_method=triangular"] if bits == 16 else []
-    subprocess.run(ffmpeg("-f", "f32le", *raw, "-i", folder / "aligned.pcm",
-                          *filters, "-f", fmt, sound), check=True, timeout=7200)
-    subprocess.run(ffmpeg("-copyts", "-i", src, "-f", fmt, *raw, "-i", sound,
-                          "-map", "0:v", "-map", "1:a", "-map", "0:s?", "-map_metadata:s:a:0", "0:s:a:0",
-                          "-c:v", "copy", "-c:s", "copy", "-c:a", "flac",
-                          "-af", f"asetpts=PTS+{times[0]}", dst), check=True, timeout=7200)
-    output_audio = json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","a:0",
-                             "-show_streams","-of","json",str(dst)]))["streams"][0]
-    if (output_audio["channels"] != channels or int(output_audio["sample_rate"]) != rate
-            or (channels > 2 and output_audio.get("channel_layout") != layout)):
-        raise RecoveryError("Audio channel layout or sample rate changed")
-    if video_hash(src) != video_hash(dst):
-        raise RecoveryError("Playback video payload or timestamps changed")
-    with sound.open("rb") as pcm:
-        digest = hashlib.sha256()
-        for block in iter(lambda: pcm.read(1024**2), b""):
-            digest.update(block)
-    decoded = subprocess.check_output(ffmpeg("-xerror", "-i", dst, "-map", "0:a",
-                                             "-c:a", f"pcm_{fmt}", "-f", "hash", "-"), timeout=7200)
-    if decoded.strip() != b"SHA256=" + digest.hexdigest().encode():
-        raise RecoveryError("FLAC samples changed during encoding")
-    now = times[0] // ms
-    for line in subprocess.check_output(probe + [str(dst)], text=True).splitlines():
-        start, length = map(int, line.split(","))
-        if abs(start - now) > 1:
-            raise RecoveryError("Playback audio timing mismatch")
-        now = start + length
-    if abs(now * ms - times[-1] - lengths[times[-1]]) > 2*ms:
-        raise RecoveryError("Playback audio duration changed")
+    sound = encode_audio(src, dst, bits, rate, channels, layout, times[0])
+    sample_count, pcm_sha = verify_playback(src, dst, sound, bits, rate, channels,
+                                            layout, times, lengths, probe)
     origin = origin_ms(info)
     for intervals in (bridges, overlaps, mutes):
         for item in intervals:
@@ -178,7 +216,8 @@ def convert(src, dst, bits):
             "retained_suspect_samples": kept, "mutes": mutes,
             "silence_ms": sum(m["end_ms"] - m["start_ms"] for m in mutes),
             "smoothed_joins_ms": joins,
-            "video_verified": True, "pcm_verified": True, "pcm_sha256": digest.hexdigest()}
+            "sample_count": sample_count, "video_verified": True, "subtitles_verified": True,
+            "pcm_verified": True, "pcm_sha256": pcm_sha}
 
 
 def main():
@@ -201,14 +240,7 @@ def main():
         with spool(), staging([(dst, []), (report, []), (manifest, [])]) as (output, sidecar, receipt):
             result = convert(src, output, args.bits)
             overlaps = sum(e["kind"] == "pcm_overlap" for e in result["timeline"])
-            inherit_timeline(src, baseline, result)
-            result["sha256"] = digest(output, False).hex()
-            with sidecar.open("x", encoding="utf8") as fp:
-                write_json(fp, result)
-                fp.write("\n")
-            if digest(src, False).hex() != baseline:
-                raise RecoveryError("Archive changed during preparation")
-            write_manifest(receipt, manifest, {src: baseline, dst: result["sha256"]}, [(sidecar,report)])
+            finish_derivative(src, baseline, dst, result, output, sidecar, receipt)
         print(f"Created {dst}. Verified video, audio samples and timing.")
         print(f"\nRun summary — {args.bits}-bit FLAC listening copy, archive unchanged")
         print(f"  Strict decoding rejected {count(result['strict_rejected_frames'], 'audio frame')}, "

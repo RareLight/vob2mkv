@@ -4,11 +4,12 @@ import heapq
 from pathlib import Path
 import re
 
-from .fixity import split_report_digest
+from .discovery import digest
+from .fixity import split_report_digest, write_manifest
 from itertools import groupby
 
-from .evidence import Rows, rows
-from .analysis import media, seconds
+from .evidence import Rows, rows, write_json
+from .analysis import media, seconds, RecoveryError
 from .timebase import HZ, ticks_to_ms
 from .timing import expected_pts
 from .diagnostics import timestamp
@@ -348,3 +349,17 @@ def inherit_timeline(src, sha, result):
             history.sort(key=lambda e: (e.get("seconds") is None, e.get("seconds") or 0))
         result["timeline"] = history
         result["source_report"] = str(selected)
+
+
+def finish_derivative(src, original, dst, result, output, sidecar, receipt):
+    """Both playback tools count their own edits before importing prior history."""
+    result["local_edit_count"] = len(result["timeline"])
+    inherit_timeline(src, original, result)
+    result["sha256"] = digest(output, False).hex()
+    with sidecar.open("x", encoding="utf8") as fp:
+        write_json(fp, result)
+        fp.write("\n")
+    if digest(src, False).hex() != original:
+        raise RecoveryError("Archive changed during preparation")
+    write_manifest(receipt, dst.with_suffix(".sha256"), {src: original, dst: result["sha256"]},
+                   [(sidecar, dst.with_suffix(".report.json"))])

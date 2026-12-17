@@ -280,6 +280,9 @@ class FolderTests(unittest.TestCase):
         self.assertTrue(result["subtitle_palette_verified"])
         self.assertEqual(len(probe(out)["chapters"]),2)
         self.assertEqual(probe(out)["streams"][2]["tags"]["language"],"en")
+        subprocess.run([sys.executable, "-m", "dvd_remux.playback", str(out)], check=True)
+        report = json.loads((self.root/"sub.playback.report.json").read_text())
+        self.assertTrue(report["subtitles_verified"])
 
     def test_video_concealment_verifies_frames_and_preserves_archive(self):
         path = self.create()
@@ -433,3 +436,21 @@ class FolderTests(unittest.TestCase):
             self.assertEqual(events[-1]["timestamp"], "00:00:00.040")
             events, _ = timeline.report([], False)
             self.assertIsNone(events[0]["seconds"])
+
+    def test_derivative_integrity_and_local_counts(self):
+        from dvd_remux.discovery import digest
+        src = self.create()
+        subprocess.run([str(CLI), str(self.root), "--split-titles", "--report"], check=True, capture_output=True)
+        archive = self.root/"output.title-01.mkv"
+        initial = digest(archive, False)
+        cmd = [sys.executable, "-m", "dvd_remux.playback", str(archive)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = json.loads((self.root/"output.title-01.playback.report.json").read_text())
+        self.assertEqual(result["local_edit_count"], 0)
+        self.assertIn("0 muted intervals", proc.stdout)
+        self.assertTrue(any(e["kind"] == "title_start" for e in result["timeline"]))
+        self.assertEqual(digest(archive, False), initial)
+        self.assertTrue(result["sample_count"] > 0)
+        self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+        check_manifest(self.root/"output.title-01.playback.sha256")
+        self.assertTrue(src.exists())

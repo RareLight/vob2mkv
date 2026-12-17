@@ -10,10 +10,9 @@ import tempfile
 from .analysis import RecoveryError
 from .diagnostics import decode, origin_ms
 from .discovery import digest
-from .fixity import write_manifest
 from .remux import destination, preflight, staging
-from .evidence import spool, write_json
-from .review import inherit_timeline
+from .evidence import spool
+from .review import finish_derivative
 from .summary import count
 
 
@@ -123,14 +122,7 @@ def main():
     with spool(), staging(jobs) as (output,sidecar,receipt):
         result = convert(src,output,args.at)
         held = len(result["timeline"])
-        inherit_timeline(src,original,result)
-        result["sha256"] = digest(output,False).hex()
-        if original != digest(src,False).hex():
-            raise RecoveryError("Archive changed during preparation")
-        with sidecar.open("x", encoding="utf8") as fp:
-            write_json(fp, result)
-            fp.write("\n")
-        write_manifest(receipt,manifest,{src:original,dst:result["sha256"]},[(sidecar,report)])
+        finish_derivative(src, original, dst, result, output, sidecar, receipt)
     print(f"Created {dst}. Verified {result['verified_frames']} pictures.")
     print(f"Run summary — {count(held, 'picture')} replaced with a preceding frame in the FFV1 copy.")
     print("  Picture timing and copied tracks verified. Archive unchanged.")

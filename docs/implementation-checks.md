@@ -97,3 +97,13 @@ roughly 32 / 512 MiB, Python peak RSS was 20.64 / 20.59 MiB. Read and merge
 took 0.21 / 3.00 s, writing took 0.04 / 0.65 s and SQLite used 32 / 515 MiB.
 Memory depends on individual event and token size. Scratch grows with event
 data. The fragmented-sector test peaked below 25 MiB with and without JSON.
+
+## H — Playback integrity
+
+47 alignment tests, 25 renderer tests and 49 integrated playback, folder
+and stabilization tests passed. The sample ledger is separate from the
+decoder. Fade, mute, interpolation, blend and smoothing reports use
+half-open sample positions. Replay and exterior float samples were
+checked on synthetic cases. Both bit depths passed per-run FLAC checks.
+A generated subtitle track passed copied payload, timestamp and codec
+private-data checks. Perceived quality still needs human review.
