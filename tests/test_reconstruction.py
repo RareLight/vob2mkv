@@ -127,3 +127,31 @@ class Reconstruction(unittest.TestCase):
         self.assertEqual(first, decide_managers(*args))
         self.assertEqual(facts, original)
         self.assertEqual(first.records[0]["status"], "matched")
+
+    def test_plan_selection_is_pure(self):
+        from dvd_remux.organization import build_plan
+        shared_pair(self.root)
+        result = audit(self.root)
+        before = build_plan(result)
+        shared = build_plan(result, frozenset({Path(".")}))
+        self.assertEqual(before, build_plan(result))
+        self.assertEqual((len(before.actions), len(shared.actions)), (9, 12))
+        self.assertEqual(len(set(a.source for a in shared.actions)), 9)
+
+    def test_invalid_plans_never_stage(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+        from dvd_remux.analysis import RecoveryError
+        from dvd_remux.organization import build_plan, validate_plan
+        shared_pair(self.root)
+        result = audit(self.root)
+        plan = build_plan(result)
+        a, *rest = plan.actions
+        with patch("shutil.copyfile") as copyfile:
+            for bad in (rest, [a,a]+rest, [replace(a, source=Path("unknown"))]+rest,
+                        [replace(a, target=Path("../escape"))]+rest,
+                        [replace(a, target=rest[0].target/"child")]+rest,
+                        [replace(a, digest=b"x"*32)]+rest, [replace(a, target=Path("x")),a]+rest):
+                with self.assertRaises(RecoveryError):
+                    validate_plan(result, replace(plan, actions=tuple(bad)))
+            copyfile.assert_not_called()

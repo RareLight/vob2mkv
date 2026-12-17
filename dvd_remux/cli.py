@@ -1,4 +1,5 @@
 import argparse
+import os
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -18,9 +19,60 @@ from .verification import inventory, verify
 from .discovery import Collection, discover, digest
 from .fixity import check_manifest, write_manifest
 from .diagnostics import decode, describe_errors
-from .indexes import audit, offer_shared, organize
+from .indexes import audit
+from .organization import CopyAction, build_plan, publish, selected_audit, validate_paths
 from .remux import destination, jobs_for, preflight, remux, staging, validate_media_job
 from .summary import console_messages, decode_totals, organization, remux_summary
+
+
+def consent(prompt):
+    try:
+        return input(prompt).strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def confirm_organization(dest, count):
+    print(f"Copy {count} files to {dest}, including all surviving DVD manager files. "
+          "Originals stay unchanged.")
+    if consent("Reorganize files? (Y)es / (N)o [N] "):
+        return True
+    print("Cancelled. No files copied.")
+    return False
+
+
+def organize(root, plan, original=None):
+    if not plan:
+        raise RecoveryError("Only complete, unambiguous title sets can be organized")
+    validate_paths([CopyAction(src, dest, sha, "copy") for dest, (src, sha) in plan.items()])
+    dest = root / "organized"
+    if os.path.lexists(dest):
+        print(f"{dest} already exists. No files copied.")
+        return None
+    if not confirm_organization(dest, len(plan)):
+        return None
+    return publish(root, plan, original or Collection(root))
+
+
+def choose_sharing(audit, dry_run):
+    approved, declined = set(), set()
+    if not audit.plan:
+        return audit
+    for record in audit.managers:
+        homes = record.get("shared_candidates")
+        if not homes:
+            continue
+        parent = record["folder"]
+        location = "the input folder" if parent == Path(".") else str(parent)
+        print(f"Shared manager in {location} matches {', '.join(map(str, homes))}. "
+              "Original ownership is unknown. Copies would be inferred reconstructions.")
+        if not dry_run:
+            if consent("Copy shared VIDEO_TS files into each listed disc folder? (Y)es / (N)o [N] "):
+                approved.add(parent)
+            else:
+                declined.add(parent)
+    plan = build_plan(audit, frozenset(approved))
+    return selected_audit(audit, plan, declined)
 
 
 def describe(titles, root, planned):
@@ -158,7 +210,7 @@ def run(argv):
         sources = list(original.files)
         result = audit(root, original.files)
         original.check()
-        offer_shared(result, args.dry_run)
+        result = choose_sharing(result, args.dry_run)
         print(f"Index audit: {result.status}")
         notes = list(result.warnings)
         planned = {}

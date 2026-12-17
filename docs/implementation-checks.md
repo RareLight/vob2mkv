@@ -46,3 +46,11 @@ corrections only after successful validation. Required scans and integrity
 checks still raise before acceptance. The verifier keeps its public result
 dictionary to avoid duplicating the report model. Packet parsing and the
 clock plan now have independent tests.
+
+## D — DVD parity
+
+Project checks and 129 tests passed. Both import orders work. The matcher
+retains global NAV candidates and one sector coverage calculation. Manager
+decisions no longer edit the caller's groups. Tests cover omitted or extra
+files, unsafe paths, copy hashes and nine sources with nine or twelve targets.
+No layout eligibility change at this checkpoint.

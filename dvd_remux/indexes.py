@@ -2,16 +2,14 @@
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-import os
 from pathlib import Path
 import re
-import shutil
-import tempfile
 
 from .analysis import RecoveryError
 from .discovery import Collection, digest, natural
 
 from .dvd_reader import SECTOR, DSI, Map, u32, navigation, read_maps
+from .organization import update_coverage
 from .managers import place_titles, decide_managers
 
 
@@ -314,88 +312,7 @@ def audit(root, fileset=None, include_menus=False):
     return Audit(status, changes + evidence, plan, findings, index_repairs, records, warnings, coverage, placement)
 
 
-def update_coverage(coverage, plan):
-    coverage.update(covered_files=len({p for p, _ in plan.values()}), planned_files=len(plan),
-                    files=[dict(source=p, target=dest, sha256=sha.hex())
-                           for dest, (p, sha) in plan.items()])
-
-
-def offer_shared(audit, dry_run):
-    """Change only the proposed copies. The normal confirmation still applies."""
-    for record in audit.managers:
-        homes = record.get("shared_candidates")
-        if not homes:
-            continue
-        parent = record["folder"]
-        location = "the input folder" if parent == Path(".") else str(parent)
-        print(f"Shared manager in {location} matches {', '.join(map(str, homes))}. "
-              "Original ownership is unknown. Copies would be inferred reconstructions.")
-        if dry_run:
-            return
-        try:
-            answer = input("Copy shared VIDEO_TS files into each listed disc folder? (Y)es / (N)o [N] ")
-        except EOFError:
-            answer = ""
-        if answer.strip().lower() not in ("y", "yes"):
-            audit.warnings.append(f"{parent}: VIDEO_TS files unassigned, preserving their original location")
-            return
-        record.pop("destination")
-        record.update(status="shared", inferred_destinations=homes)
-        for source in record["files"]:
-            name = source.name.upper()
-            original = audit.plan.pop(parent/name)
-            for home in homes:
-                audit.plan[home/name] = original
-        audit.status = "misplaced"
-        audit.issues.append(f"Inferred reconstruction from {location} into {len(homes)} disc folders")
-        audit.organization["missing_manager_folders"] = []
-        update_coverage(audit.organization, audit.plan)
-
-
 def organize(root, plan, original=None):
-    if not plan:
-        raise RecoveryError("Only complete, unambiguous title sets can be organized")
-    dest = root / "organized"
-    if os.path.lexists(dest):
-        print(f"{dest} already exists. No files copied.")
-        return None
-    print(f"Copy {len(plan)} files to {dest}, including all surviving DVD manager files. "
-          "Originals stay unchanged.")
-    try:
-        confirmed = input("Reorganize files? (Y)es / (N)o [N] ").strip().lower() in ("y", "yes")
-    except EOFError:
-        confirmed = False
-    if not confirmed:
-        print("Cancelled. No files copied.")
-        return
-    if original:
-        original.check()
-        if {root/source for source, _ in plan.values()} != set(original.files):
-            raise RecoveryError("Organization would omit source DVD files")
-    from .remux import preflight
-    size = sum((root / source).stat().st_size for source, _ in plan.values())
-    preflight([(dest, [])], False, {dest: size})
-    with tempfile.TemporaryDirectory(dir=root, prefix=".dvd-copy-") as tmp:
-        for name, (rel, expected) in plan.items():
-            target = Path(tmp) / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(root / rel, target)
-            if digest(target, False) != expected:
-                raise RecoveryError(f"{rel}: SHA-256 mismatch during copy")
-        if original:
-            original.check()
-        # Reserve a new directory exclusively and roll back interrupted publication.
-        dest.mkdir(mode=0o700)
-        published = []
-        try:
-            for path in Path(tmp).iterdir():
-                output = dest / path.name
-                path.rename(output)
-                published.append((output, path))
-        except BaseException:
-            for output, path in reversed(published):
-                output.rename(path)
-            dest.rmdir()
-            raise
-    print(f"Created {dest} with {len(plan)} verified files")
-    return dest
+    """Compatibility entry point for callers that request interactive organization."""
+    from .cli import organize as confirm_and_publish
+    return confirm_and_publish(root, plan, original)
