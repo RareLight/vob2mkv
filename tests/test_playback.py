@@ -115,3 +115,31 @@ class SelectiveAudio(unittest.TestCase):
             self.assertEqual(data[-2*(FRAME-96):], sound[192:])
             self.assertFalse(any(data[FRAME*2:FRAME*4]))
             self.assertNotEqual(data[(FRAME-95)*2], sound[(FRAME-95)*2])
+
+    def test_edit_decisions_are_replayable(self):
+        from dvd_remux.audio_repair import prepare, edited_samples, assess_window
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            samples = array("f", [.25, -.1]*FRAME)
+            (folder/"strict.pcm").write_bytes(samples.tobytes()*2)
+            (folder/"fallback.pcm").write_bytes(b"")
+            def render():
+                edits = []
+                prepare(folder, [0,2*FRAME], 2, {0:0, 2*FRAME:FRAME*8}, {}, edits=edits)
+                return edits, (folder/"aligned.pcm").read_bytes()
+            edits, data = render()
+            self.assertEqual(render(), (edits,data))
+            self.assertEqual([(e.action,e.start,e.end) for e in edits],
+                             [("fade_out",FRAME-96,FRAME), ("silence",FRAME,2*FRAME),
+                              ("fade_in",2*FRAME,2*FRAME+96)])
+            self.assertEqual(edited_samples(edits+edits,2), (FRAME+192, [FRAME+192]*2))
+            expected = array("f", samples*3)
+            actual = array("f", data)
+            untouched = [i for i in range(len(actual)) if not any(
+                e.start <= i//2 < e.end and i%2 in e.channels for e in edits)]
+            self.assertTrue(all(actual[i] == expected[i] for i in untouched))
+            actual[untouched[0]] = 0
+            self.assertFalse(all(actual[i] == expected[i] for i in untouched))
+        self.assertEqual(assess_window([.2]*32, []), None)
+        self.assertTrue(assess_window([0, float("nan")], []))
+        self.assertTrue(assess_window([0, .95, 0], []))

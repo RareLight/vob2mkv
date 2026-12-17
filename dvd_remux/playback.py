@@ -1,11 +1,9 @@
 """Prepare a separate listening MKV from a clock-corrected DVD archive."""
 import argparse
-from array import array
+from dataclasses import asdict
 import hashlib
 import json
-import math
 from pathlib import Path
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -19,62 +17,7 @@ from .evidence import spool, write_json
 from .review import event, inherit_timeline
 from .summary import count
 
-from .audio_repair import align_frames, RATE, FRAME
-
-MS = RATE // 1000
-WINDOW = 4 * MS
-
-
-def features(samples):
-    # First differences emphasize abrupt changes and high-frequency energy.
-    changes = [x - y for x, y in zip(samples[1:], samples)]
-    return (max(map(abs, changes)),
-            math.sqrt(sum(v*v for v in changes) / len(changes)),
-            math.sqrt(sum(v*v for v in samples) / len(samples)))
-
-
-def detect(samples, neighbors, channels):
-    """Return suspect sample ranges only within a rejected, decodable frame."""
-    length = len(samples)//channels
-    flagged = set()
-    for channel in range(channels):
-        data = samples[channel::channels]
-        baseline = [features(n[channel::channels]) for n in neighbors]
-        # Require both an absolute level and a large jump from nearby sound.
-        peak, hf, rms = (map(statistics.median, zip(*baseline)) if baseline
-                         else (.08, .015, .08))
-        for start in range(0, length, WINDOW):
-            part = data[max(0, start-1):start+WINDOW]
-            jump, noise, level = features(part)
-            if (not all(math.isfinite(x) for x in part) or max(map(abs, part)) > 1
-                    or jump > max(.08, 4 * peak)
-                    or noise > max(.012, 4 * hf) and noise > .3 * level
-                    or level > max(.1, 6 * rms)):
-                flagged.add(start)
-    return [(start, min(length, start + WINDOW)) for start in sorted(flagged)]
-
-
-def smooth_join(file, position, channels):
-    """Bridge an isolated step at a decoder boundary over one millisecond."""
-    half = MS // 2
-    offset = (position - half) * channels * 4
-    file.seek(offset)
-    data = array("f", file.read(MS * channels * 4))
-    changed = False
-    for c in range(channels):
-        x = data[c::channels]
-        step = abs(x[half] - x[half - 1])
-        typical = statistics.median(abs(x[j] - x[j-1]) for j in range(1, MS) if j != half)
-        if step > max(.025, min(.1, 6 * typical)):
-            for j in range(1, MS - 1):
-                blend = .5 - .5 * math.cos(math.pi * j / (MS - 1))
-                data[j * channels + c] = x[0] * (1 - blend) + x[-1] * blend
-            changed = True
-    if changed:
-        file.seek(offset)
-        file.write(data.tobytes())
-    return changed
-
+from .audio_repair import align_frames, detect, edited_samples, prepare, RATE, FRAME
 
 def ffmpeg(*args):
     return ["ffmpeg", "-nostdin", "-n", "-v", "error", *map(str, args)]
@@ -120,125 +63,6 @@ def decode(src, folder, name, channels, strict, codec, rate):
     if not time_base or (folder / f"{name}.pcm").stat().st_size != size:
         raise RecoveryError(f"Incomplete {name} audio")
     return offsets
-
-
-def prepare(folder, times, channels, good, fallback, lengths=None, bridges=None, rate=RATE, overlaps=None):
-    lengths = lengths or dict.fromkeys(times, FRAME)
-    ms = rate // 1000
-    muted = []
-    edges = set()
-    kept = 0
-    # DVD PCM packetization and Matroska's millisecond clock can each
-    # round the sample position. Prefer continuous samples within the same
-    # 2 ms bound used to verify duration. Compare against cumulative samples
-    # so repeated small errors cannot accumulate unchecked.
-    pcm = overlaps is not None
-
-    def read(file, offset, t):
-        file.seek(offset)
-        return array("f", file.read(lengths[t]*channels*4))
-
-    def mute(start, end):
-        if end > start:
-            if muted and start == muted[-1][1]:
-                muted[-1][1] = end
-            else:
-                muted.append([start, end])
-
-    with (folder / "strict.pcm").open("rb") as clean, (folder / "fallback.pcm").open("rb") as alt, \
-            (folder / "aligned.pcm").open("w+b") as out:
-        previous = times[0]
-        for i, ts in enumerate(times):
-            frame = lengths[ts]
-            size = frame*channels*4
-            tolerance = 2*ms if pcm else (ms if frame != FRAME else 0)
-            at = previous if abs(ts-previous) <= tolerance else ts
-            if (at < previous and overlaps is not None and ts in good and
-                    previous-at <= min(frame,20*ms) and at >= times[0]):
-                # PCM packets can straddle the same samples. Blend the two
-                # overlapping decodes on their original sample grid.
-                n = previous-at
-                out.seek((at-times[0])*channels*4)
-                prior = array("f", out.read(n*channels*4))
-                current = read(clean, good[ts], ts)
-                for j in range(n):
-                    mix = .5-.5*math.cos(math.pi*(j+1)/(n+1))
-                    for k in range(j*channels,(j+1)*channels):
-                        current[k] = prior[k]*(1-mix) + current[k]*mix
-                out.seek((at-times[0])*channels*4)
-                out.write(current.tobytes())
-                overlaps.append({"start_ms": at/ms, "end_ms": previous/ms})
-                previous = at + frame
-                continue
-            if at < previous or at - previous > rate:
-                raise RecoveryError("Overlapping audio or gap over one second. Check archive timing.")
-            mute(previous, at)
-            out.write(bytes((at - previous) * channels * 4))
-            if ts in good:
-                clean.seek(good[ts])
-                out.write(clean.read(size))
-            elif ts in fallback:
-                data = read(alt, fallback[ts], ts)
-                edges.update((at, at + frame))
-                surrounding = [read(clean, good[t], t) for t in times[max(0, i-5):i+6]
-                               if t in good and abs(t-ts) <= 5 * FRAME]
-                kept += frame
-                for a, b in detect(data, surrounding, channels):
-                    mute(at + a, at + b)
-                    kept -= b - a
-                out.write(data.tobytes())
-            else:
-                out.write(bytes(size))
-                mute(at, at + frame)
-            previous = at + frame
-
-        # Short bounded holes can be bridged without moving neighboring sound.
-        if bridges is not None:
-            remaining = []
-            for a, b in muted:
-                if b-a <= 4*ms and times[0] < a and b < previous:
-                    offset = (a-times[0])*channels*4
-                    out.seek(offset-channels*4)
-                    left = array("f", out.read(channels*4))
-                    out.seek(offset+(b-a)*channels*4)
-                    right = array("f", out.read(channels*4))
-                    if all(math.isfinite(x) and abs(x) <= 1 for x in [*left,*right]):
-                        patch = array("f")
-                        for j in range(1,b-a+1):
-                            mix = .5-.5*math.cos(math.pi*j/(b-a+1))
-                            patch.extend(x+(y-x)*mix for x,y in zip(left,right))
-                        out.seek(offset)
-                        out.write(patch.tobytes())
-                        bridges.append({"start_ms": a/ms, "end_ms": b/ms})
-                        continue
-                remaining.append([a,b])
-            muted = remaining
-        # Fade only at actual holes and detected bursts. Never close up the
-        # timeline. Limit each fade to half the available intervening sound.
-        for i, (a, b) in enumerate(muted):
-            left = muted[i-1][1] if i else times[0]
-            right = muted[i+1][0] if i+1 < len(muted) else previous
-            out.seek((a - times[0]) * channels * 4)
-            out.write(bytes((b - a) * channels * 4))
-            for edge, n, entering in [(a, min(2*ms, (a-left)//2), True),
-                                      (b, min(2*ms, (right-b)//2), False)]:
-                if not n:
-                    continue
-                offset = (edge - times[0] - (n if entering else 0)) * channels * 4
-                out.seek(offset)
-                fade = array("f", out.read(n * channels * 4))
-                for j in range(n):
-                    gain = math.sin(math.pi * (n-1-j if entering else j) / (2*n))**2
-                    for k in range(channels):
-                        fade[j*channels + k] *= gain
-                out.seek(offset)
-                out.write(fade.tobytes())
-        # Fades already meet silence at zero. Only inspect the remaining
-        # transitions into and out of the less reliable decoder's samples.
-        joins = [t/ms for t in sorted(edges) if times[0] < t < previous
-                 and not any(a <= t <= b for a, b in muted)
-                 and smooth_join(out, t - times[0], channels)]
-    return kept, [{"start_ms": a/ms, "end_ms": b/ms} for a, b in muted], joins
 
 
 def video_hash(path):
@@ -296,10 +120,10 @@ def convert(src, dst, bits):
     clean = decode(src, folder, "strict", channels, True, codec, rate)
     alt = decode(src, folder, "fallback", channels, False, codec, rate)
     times, lengths = align_frames(times, clean, alt, codec, rate)
-    bridges, overlaps = [], []
+    bridges, overlaps, edits = [], [], []
     kept, mutes, joins = prepare(folder, times, channels, {t:v[0] for t,v in clean.items()},
                                  {t:v[0] for t,v in alt.items()}, lengths, bridges, rate,
-                                 overlaps if codec.startswith("pcm") else None)
+                                 overlaps if codec.startswith("pcm") else None, edits)
     fmt = f"s{bits}le"
     sound = folder / "prepared.raw"
     raw = ["-ar", rate, "-ac", channels]
@@ -345,7 +169,9 @@ def convert(src, dst, bits):
     timeline += [event("pcm_overlap", b["start_ms"]/1000, **b) for b in overlaps]
     timeline += [event("silence", b["start_ms"]/1000, **b) for b in mutes]
     timeline += [event("smoothed_join", t/1000) for t in joins]
-    return {"archive": str(src), "timeline": sorted(timeline, key=lambda x: x["seconds"]),
+    affected, per_channel = edited_samples(edits, channels)
+    return {"sample_edits": [asdict(edit) for edit in edits], "edited_samples": affected,
+            "edited_samples_by_channel": per_channel, "archive": str(src), "timeline": sorted(timeline, key=lambda x: x["seconds"]),
             "interpolations": bridges, "sample_rate": rate, "channels": channels, "file": dst.name, "bits": bits, "start_ms": max(0, times[0] // ms - origin), "origin_ms": origin,
             "strict_rejected_frames": len(times)-len(clean),
             "undecodable_frames": len(set(times)-set(clean)-set(alt)),
