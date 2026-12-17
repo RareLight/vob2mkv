@@ -36,3 +36,13 @@ pass, including forced preview and split jobs. Equal timestamps are grouped
 once, capability checks have one owner, and conflicting candidate reports
 leave local edits intact. Lookup uses specific names and checksums. Whole
 report decoding remains an open resource issue for stage G.
+
+## C — Media and recovery policy
+
+Project checks and 123 tests passed, including timing replay, subtitle reset
+rejection, malformed packets, simultaneous changes, PCM preview and the
+mixed failure matrix. Each packet is transient. The detector publishes
+corrections only after successful validation. Required scans and integrity
+checks still raise before acceptance. The verifier keeps its public result
+dictionary to avoid duplicating the report model. Packet parsing and the
+clock plan now have independent tests.

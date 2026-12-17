@@ -11,6 +11,7 @@ from .timing import Timing
 from .review import SourceReview, Timeline
 from .remux import archive_codec
 from .diagnostics import decode, describe_errors, origin_ms
+from .findings import Finding, decide
 from .summary import console_messages, decode_totals
 
 
@@ -69,23 +70,7 @@ def pcm_hash(sources):
     return sha.hexdigest()
 
 
-def decision(checks, defects, mismatches, errors, recover, force):
-    """Only measured defects reach this point. Failed required scans raise earlier."""
-    if mismatches:
-        if not (recover and force):
-            raise RecoveryError("\n".join(mismatches))
-        defects.extend(f"Forced recovery: {msg}" for msg in mismatches)
-    if defects and not recover:
-        messages = console_messages(defects)
-        if errors:
-            messages = [*messages, decode_totals(errors)]
-        raise RecoveryError("\n".join(messages))
-    checks["forced"] = bool(mismatches)
-    return "damaged" if defects else "passed"
-
-
-def verify(path, titles, chapters, expected_hashes, recover, notes, force=False):
-    print(f"Checking streams, timestamps and decoding {path.name}", flush=True)
+def check_container(path, titles, chapters):
     info = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_streams", "-show_format",
         "-show_chapters", "-show_data_hash", "sha256", "-of", "json", str(path)], timeout=90))
@@ -120,21 +105,14 @@ def verify(path, titles, chapters, expected_hashes, recover, notes, force=False)
             if max(abs(float(marker["start_time"]) - start/1e6),
                    abs(float(marker["end_time"]) - end/1e6)) > .01:
                 raise RecoveryError("Chapter timestamp mismatch")
-    defects = []
-    if all(t.duration and t.duration > 0 for t in titles):
-        expected = sum(t.duration for t in titles)
-        if abs(duration - expected) > 1:
-            defects.append(f"{path.name}: expected {expected:.3f}s, found {duration:.3f}s")
-    hashes = [hashlib.sha256() for _ in expected_hashes]
-    timeline = Timeline(titles, origin_ms(info)/1000)
-    with ExitStack() as stack:
-        timing = Timing(titles, stack)
-        counts = scan(str(path), info, path.name, hashes, output=True, timing=timing, review=timeline)
-        timing_result = timing.report()
+    return info, duration, bool(private)
+
+
+def check_payload(path, titles, info, counts, expected_hashes, hashes):
     wanted = [sum(row) for row in zip(*(t.packets for t in titles))]
     mismatches = []
     if counts != wanted:
-        mismatches.append(f"{path.name}: packet counts changed from {wanted} to {counts}")
+        mismatches.append(Finding("packet_count", f"{path.name}: packet counts changed from {wanted} to {counts}", severity="mismatch"))
     pcm = {}
     for i, (a, b) in enumerate(zip(expected_hashes, hashes)):
         if media(titles[0].info)[i]["codec_name"] == "pcm_dvd":
@@ -142,8 +120,12 @@ def verify(path, titles, chapters, expected_hashes, recover, notes, force=False)
             if pcm_hash([(str(path),media(info)[i]["index"])]) != pcm[i]:
                 raise RecoveryError(f"DVD PCM samples changed on track {i}")
         elif a.digest() != b.digest():
-            mismatches.append(f"{path.name}: packet SHA-256 mismatch on track {i}")
-    payload_ok = not mismatches
+            mismatches.append(Finding("packet_hash", f"{path.name}: packet SHA-256 mismatch on track {i}", severity="mismatch", track=i))
+    return wanted, pcm, mismatches
+
+
+def check_timing(path, info, timing_result, counts, wanted, hashes, expected_hashes):
+    mismatches = []
     error = timing_result["max_relative_error_ms"]
     tolerance = timing_result["tolerance_ms"]
     anchor_error = timing_result["anchor_error_ms"]
@@ -152,7 +134,10 @@ def verify(path, titles, chapters, expected_hashes, recover, notes, force=False)
     if anchor_error > tolerance and error <= tolerance:
         raise RecoveryError("Trusted source presentation timestamps changed during repair")
     if not timing_result["complete"]:
-        mismatches.append(f"{path.name}: incomplete presentation timing comparison")
+        if counts == wanted:
+            raise RecoveryError("Incomplete timing scan with intact packet counts")
+        mismatches.append(Finding("ordinal_loss", f"{path.name}: incomplete presentation timing comparison",
+                                  severity="mismatch"))
     if error > tolerance:
         # A lost video packet shifts subsequent ordinal comparisons. A pure
         # video timing change with intact packets remains a hard failure.
@@ -160,7 +145,31 @@ def verify(path, titles, chapters, expected_hashes, recover, notes, force=False)
                 counts[i] == wanted[i] and hashes[i].digest() == expected_hashes[i].digest()
                 for i, s in enumerate(media(info)) if s["codec_type"] == "video"):
             raise RecoveryError(f"{path.name}: changed video presentation timing")
-        mismatches.append(f"{path.name}: changed presentation timing ({error:.3f} ms spread)")
+        category = "ordinal_loss" if timing_result["video_error_ms"] > tolerance else "audio_timing"
+        mismatches.append(Finding(category, f"{path.name}: changed presentation timing ({error:.3f} ms spread)",
+                                  severity="mismatch", measurements=(("spread_ms", error),)))
+    return mismatches
+
+
+def verify(path, titles, chapters, expected_hashes, recover, notes, force=False):
+    print(f"Checking streams, timestamps and decoding {path.name}", flush=True)
+    info, duration, private = check_container(path, titles, chapters)
+    defects = []
+    if all(t.duration and t.duration > 0 for t in titles):
+        expected = sum(t.duration for t in titles)
+        if abs(duration - expected) > 1:
+            defects.append(Finding("duration", f"{path.name}: expected {expected:.3f}s, found {duration:.3f}s",
+                                   severity="damage"))
+    hashes = [hashlib.sha256() for _ in expected_hashes]
+    timeline = Timeline(titles, origin_ms(info)/1000)
+    with ExitStack() as stack:
+        timing = Timing(titles, stack)
+        counts = scan(str(path), info, path.name, hashes, output=True, timing=timing, review=timeline)
+        timing_result = timing.report()
+    wanted, pcm, mismatches = check_payload(path, titles, info, counts, expected_hashes, hashes)
+    payload_ok = not mismatches
+    mismatches.extend(check_timing(path, info, timing_result, counts, wanted, hashes, expected_hashes))
+    error, tolerance = timing_result["max_relative_error_ms"], timing_result["tolerance_ms"]
     if not mismatches:
         print(f"SHA-256 matched. Maximum relative timing change {error:.3f} ms", flush=True)
     errors = decode(path, info)
@@ -182,12 +191,24 @@ def verify(path, titles, chapters, expected_hashes, recover, notes, force=False)
         "offset_warnings": offset_warning,
         "decode": "damaged" if errors else "passed",
     }
-    status = decision(checks, defects, mismatches, errors, recover, force)
+    try:
+        decision = decide(mismatches + defects, recover, force)
+    except RecoveryError:
+        if mismatches:
+            raise RecoveryError("\n".join(map(str, mismatches))) from None
+        messages = console_messages(defects)
+        if errors:
+            messages.append(decode_totals(errors))
+        raise RecoveryError("\n".join(messages)) from None
+    status = decision.status
+    mismatches = [str(item) for item in decision.accepted]
+    checks["forced"] = bool(mismatches)
+    defects.extend(f"Forced recovery: {msg}" for msg in mismatches)
     notes.extend(defects)
     print(f"Verification {status}: {duration:.3f}s, packets {counts}")
     return {"file": path.name, "duration": duration, "status": status,
             "checks": checks, "packets": counts, "decode_ok": not errors, "decode_errors": errors,
-            "subtitle_palette_verified": bool(private), "pcm_sample_hashes": pcm, "source_packets": wanted, "defects": defects,
+            "subtitle_palette_verified": bool(private), "pcm_sample_hashes": pcm, "source_packets": wanted, "defects": list(map(str, defects)),
             "timeline": timeline_events, "av_sync": sync, "timing": timing_result, "forced_mismatches": mismatches,
             "source_hashes": [d.hexdigest() for d in expected_hashes],
             "output_hashes": [d.hexdigest() for d in hashes]}

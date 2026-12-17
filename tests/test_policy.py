@@ -29,3 +29,33 @@ class Policy(unittest.TestCase):
                 return subprocess.CompletedProcess([], exit_code)
             with patch("subprocess.run", side_effect=fail), self.assertRaises(RecoveryError):
                 diagnostics.decode(Path("bad.mkv"), {"streams": []})
+
+    def test_mode_matrix(self):
+        from dvd_remux.findings import Finding, decide
+        advisory = Finding("source_drift", "review")
+        damage = Finding("audio_crc", "CRC", severity="damage")
+        for recover, force in ((False, False), (True, False), (True, True)):
+            self.assertEqual(decide([advisory], recover, force).status, "passed")
+            if recover:
+                self.assertEqual(decide([damage], recover, force).status, "damaged")
+            else:
+                with self.assertRaises(RecoveryError):
+                    decide([damage], recover, force)
+            exceptions = []
+            for code in ("packet_count", "packet_hash", "ordinal_loss", "audio_timing"):
+                item = Finding(code, code, severity="mismatch")
+                exceptions.append(item)
+                if not force:
+                    with self.assertRaises(RecoveryError):
+                        decide([item], recover, force)
+                for fatal in ("scan", "anchors", "video_timing", "pcm", "manifest", "copy"):
+                    with self.assertRaises(RecoveryError):
+                        decide([item, Finding(fatal, fatal, severity="fatal")], recover, force)
+            if force:
+                result = decide(exceptions + [damage], recover, force)
+                self.assertEqual(result.status, "damaged")
+                self.assertEqual(result.accepted, tuple(exceptions))
+                with self.assertRaises(RecoveryError):
+                    decide([Finding("unknown", "unknown", severity="mismatch")], recover, force)
+        with self.assertRaises(RecoveryError):
+            decide([advisory], strict=True)

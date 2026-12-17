@@ -9,6 +9,7 @@ import signal
 import sqlite3
 import tempfile
 
+from .findings import decide
 from .evidence import spool, write_json
 
 from .authored import attach
@@ -38,8 +39,8 @@ def warn(notes, strict):
     for msg in console_messages(notes):
         print(f"Warning: {msg}", file=sys.stderr)
 
-    if strict and notes:
-        raise RecoveryError("Strict mode stopped on warnings")
+    if strict:
+        decide(notes, strict=True)
 
 
 def snapshot(paths):
