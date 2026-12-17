@@ -318,6 +318,58 @@ class FolderTests(unittest.TestCase):
         self.assertEqual((folder/"program.VOB").read_bytes(),video)
         check_manifest(folder/"program.sha256")
 
+    def test_report_candidates_and_conflicts(self):
+        import hashlib
+        from dvd_remux.review import inherit_timeline
+        src = self.root/"disc"/"a.title-100.mkv"
+        src.parent.mkdir()
+        src.write_bytes(b"source")
+        sha = hashlib.sha256(src.read_bytes()).hexdigest()
+        local = dict(seconds=None, kind="local")
+        sibling = src.with_suffix(".report.json")
+        report = self.root/"a.report.json"
+        entry = dict(file=src.name, path=str(src), sha256=sha, timeline=[dict(seconds=1)])
+        report.write_text(json.dumps(dict(outputs=[entry])))
+
+        def inherited():
+            result = {"timeline": [local]}
+            inherit_timeline(src, sha, result)
+            self.assertEqual(result["timeline"][-1], local)
+            return result.get("source_report")
+
+        self.assertIsNone(inherited())
+        manifest = self.root/"a.sha256"
+        manifest.write_text(f"{sha}  disc/{src.name}\n"
+                            f"{hashlib.sha256(report.read_bytes()).hexdigest()}  a.report.json\n")
+        self.assertEqual(inherited(), str(report))
+        sibling.write_bytes(report.read_bytes())
+        self.assertEqual(inherited(), str(sibling))
+        sibling.write_text(json.dumps(dict(entry, timeline=[])))
+        self.assertIsNone(inherited())
+        sibling.unlink()
+        report.write_text("{}")
+        self.assertIsNone(inherited())
+        manifest.unlink()
+        nearby = src.parent/"a.report.json"
+        other = dict(entry, path="/different/" + src.name)
+        nearby.write_text(json.dumps(dict(outputs=[other, other])))
+        self.assertIsNone(inherited())
+        nearby.write_text(json.dumps(dict(outputs=[other, entry])))
+        self.assertEqual(inherited(), str(nearby))
+        nearby.rename(sibling)
+        sibling.write_text("{")
+        self.assertIsNone(inherited())
+        sibling.unlink()
+        sibling.symlink_to(report)
+        self.assertIsNone(inherited())
+        sibling.unlink()
+        sibling.write_text(json.dumps(other))
+        self.assertEqual(inherited(), str(sibling))
+        sibling.unlink()
+        nearby.write_text(json.dumps(dict(outputs=[entry])))
+        src = src.rename(src.parent/"a.title-001.mkv")
+        self.assertIsNone(inherited())
+
     def test_mapped_sector_damage_and_report_identity(self):
         from dvd_remux.review import inherit_timeline
         from dvd_remux.discovery import digest

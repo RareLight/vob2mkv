@@ -1,6 +1,13 @@
 """Map source evidence to actual playback positions without retiming media."""
 from collections import Counter, deque
+import hashlib
 import heapq
+import json
+import math
+from pathlib import Path
+import re
+
+from .fixity import split_report_digest
 from itertools import groupby
 
 from .evidence import Rows, rows
@@ -290,25 +297,79 @@ class Timeline:
         return sorted(self.events, key=lambda e: (e["seconds"] is None, e["seconds"] or 0)), sync
 
 
-def inherit_timeline(src, sha, result):
-    """Combine edits with a matching archive report, never a namesake's notes."""
-    import json
-    report = src.with_suffix(".report.json")
-    if report.is_symlink() or not report.is_file():
+def report_candidates(src, sha):
+    """Yield exact reports and the digest required for any ancestor report."""
+    sibling = src.with_suffix(".report.json")
+    if not sibling.is_symlink() and sibling.is_file():
+        yield sibling, None
+    match = re.fullmatch(r"(.+)\.title-(0[1-9]|[1-9][0-9]+)\.mkv", src.name)
+    if not match:
         return
+    base = match[1]
+    device = src.stat().st_dev
+    for folder in src.parents:
+        if folder == folder.parent or folder.stat().st_dev != device:
+            break
+        report = folder / (base + ".report.json")
+        manifest = folder / (base + ".sha256")
+        expected = None
+        if not manifest.is_symlink() and manifest.is_file():
+            expected = split_report_digest(manifest, src, sha, report)
+        if expected is not None:
+            if expected:
+                if report.is_symlink() or not report.is_file():
+                    raise ValueError("missing collection report")
+                yield report, expected
+            break
+        if folder == src.parent and not report.is_symlink() and report.is_file():
+            yield report, None
+
+
+def report_events(data, src, sha, sibling):
+    outputs = data.get("outputs", [data])
+    if not isinstance(outputs, list) or not all(isinstance(o, dict) for o in outputs):
+        raise ValueError("invalid report outputs")
+    matches = [o for o in outputs if o.get("sha256") == sha]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        matches = [o for o in matches if o.get("path") == str(src)]
+    if len(matches) != 1:
+        raise ValueError("ambiguous output identity")
+    entry = matches[0]
+    if not sibling and entry.get("file") != src.name and entry.get("path") != str(src):
+        raise ValueError("unconfirmed split identity")
+    events = entry.get("timeline", [])
+    if not isinstance(events, list):
+        raise ValueError("invalid timeline")
+    for item in events:
+        stamp = item.get("seconds") if isinstance(item, dict) else None
+        if not isinstance(item, dict) or (stamp is not None and
+                (type(stamp) not in (int, float) or not math.isfinite(stamp))):
+            raise ValueError("invalid timeline event")
+    return events
+
+
+def inherit_timeline(src, sha, result):
+    """Attach one verified history only after checking competing candidates."""
+    selected = None
     try:
-        data = json.loads(report.read_text(encoding="utf8"))
-        for candidate in data.get("outputs", [data]):
-            if candidate.get("sha256") != sha:
+        for report, expected in report_candidates(src, sha):
+            raw = report.read_bytes()
+            if expected and hashlib.sha256(raw).hexdigest() != expected:
+                raise ValueError("collection report checksum mismatch")
+            events = report_events(json.loads(raw), src, sha,
+                                   report == src.with_suffix(".report.json"))
+            if events is None:
                 continue
-            events = candidate.get("timeline", [])
-            if not isinstance(events, list) or any(
-                    not isinstance(e, dict) or (e.get("seconds") is not None
-                    and not isinstance(e["seconds"], (float,int))) for e in events):
-                return
-            result["timeline"] = sorted(events + result["timeline"],
-                                        key=lambda e: (e.get("seconds") is None, e.get("seconds") or 0))
-            result["source_report"] = str(report)
-            return
-    except (ValueError, OSError, TypeError, AttributeError):
-        print(f"Could not read prior timeline from {report}")
+            if selected is None:
+                selected, history = report, events
+            elif events != history:
+                raise ValueError("conflicting archive histories")
+    except (ValueError, TypeError, AttributeError, OSError, OverflowError, RecursionError) as exc:
+        print(f"Could not inherit prior timeline for {src}: {exc}")
+        return
+    if selected is not None:
+        result["timeline"] = sorted(history + result["timeline"],
+                                    key=lambda e: (e.get("seconds") is None, e.get("seconds") or 0))
+        result["source_report"] = str(selected)

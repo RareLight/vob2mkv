@@ -160,9 +160,11 @@ still appears during `--dry-run`.
   join gaps in milliseconds. Review events flag a 20 ms source clock step
   or 80 ms of cumulative timing discrepancy or track offset. These are
   review thresholds. They cannot establish perceptual lip sync.
-- Playback reports inherit the timeline from a sibling report with the
-  matching archive SHA-256 and include their own edits. Keep the archive
-  report beside the MKV. Split outputs may have only a collection report.
+- Playback reports inherit a matching archive timeline once. Keep sibling
+  reports beside the MKV. For split titles keep the collection report and
+  manifest together above the original disc folders. An ancestor manifest
+  must identify both the relative MKV and report by checksum. Conflicting
+  histories or ambiguous equal hashes leave only the derivative's local edits.
 
 ### Organized file coverage
 

@@ -243,6 +243,25 @@ class Stability(unittest.TestCase):
             with self.assertRaises(RecoveryError):
                 diagnostics.inspect_errors(self.dst, {"streams": []})
 
+    def test_split_report_identity(self):
+        from dvd_remux.review import inherit_timeline
+        from dvd_remux.discovery import digest
+        second = self.root/"disc 2"
+        second.mkdir()
+        for path, sector in ((self.src, 24), (second/"2.VOB", 55)):
+            data = bytearray(self.video)
+            data[sector*SIZE:(sector+1)*SIZE] = ZERO
+            path.write_bytes(data)
+        self.run_app("--split-titles", "--recover", "--report")
+        for output in self.report()["outputs"]:
+            path = Path(output["path"])
+            local = dict(seconds=None, kind="edit")
+            result = {"timeline": [local]}
+            self.assertTrue(output["timeline"])
+            inherit_timeline(path, digest(path, False).hex(), result)
+            self.assertEqual(result["timeline"], output["timeline"] + [local])
+            self.assertEqual(Path(result["source_report"]), self.root.resolve()/"output.report.json")
+
     def test_split_manifest_and_inventory(self):
         second = self.root/"disc 2"
         second.mkdir()

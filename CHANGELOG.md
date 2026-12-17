@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Corrections
+
+- Measure simultaneous A/V changes together and reject unsupported DVD
+  PCM clock repairs in preview.
+- Match split MKVs to their collection reports for playback diagnostics.
+
 ### Initial implementation
 
 - Recursively join extracted DVD recordings or split incompatible titles.

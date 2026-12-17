@@ -28,3 +28,11 @@ or second frame absent took 0.09 / 0.46 s, under 25 MiB RSS and 176 MiB
 of logical PCM storage. Reading sibling reports with 32 / 512 MiB of
 unrelated 1 KiB JSON strings took 0.05 / 0.91 s at 128 / 1736 MiB RSS.
 These are comparisons for this machine, not release thresholds.
+
+## B — Corrected reference
+
+Project checks and all 117 tests passed. The three original failures now
+pass, including forced preview and split jobs. Equal timestamps are grouped
+once, capability checks have one owner, and conflicting candidate reports
+leave local edits intact. Lookup uses specific names and checksums. Whole
+report decoding remains an open resource issue for stage G.
