@@ -17,7 +17,7 @@ from .diagnostics import decode, describe_errors
 from .indexes import audit
 from .organization import CopyAction, build_plan, publish, selected_audit, validate_paths
 from .remux import destination, preflight, staging
-from .summary import decode_totals, organization, remux_summary
+from .summary import decode_totals, heading, organization, remux_summary, row
 
 
 def consent(prompt):
@@ -109,9 +109,9 @@ def inspect_archive(path, report):
         with staging([(target, [])]) as staged:
             staged[0].write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
         print(f"Created {target}")
-    print("\nRun summary — MKV inspection only, media unchanged")
-    print("  " + decode_totals(errors))
-    print("  Source hashes and timing were not compared.")
+    heading("MKV inspection only, media unchanged")
+    row("Decoding", decode_totals(errors))
+    row("Scope", "Source hashes and timing were not compared.")
 
 
 def main(argv=None):
@@ -120,7 +120,7 @@ def main(argv=None):
             return run(argv)
     except (OSError, sqlite3.Error) as exc:
         print(f"Error storing verification evidence: {exc}", file=sys.stderr)
-        print("Run summary — failed")
+        heading("failed")
         return 1
 
 
@@ -181,7 +181,7 @@ def run(argv):
         result = audit(root, original.files)
         original.check()
         result = choose_sharing(result, args.dry_run)
-        print(f"Index audit: {result.status}")
+        print(f"Index audit: {result.status}", flush=True)
         notes = list(result.warnings)
         planned = {}
         if result.status == "misplaced" and not args.dry_run:
@@ -190,7 +190,7 @@ def run(argv):
             corrected = organize(root, result.plan, original)
             if not corrected:
                 print("Stopped before remuxing misplaced files.")
-                print("\nRun summary — stopped, no files written")
+                heading("stopped, no files written")
                 organization(result, corrected)
                 return 0
             root = corrected
@@ -221,7 +221,7 @@ def run(argv):
     except (RecoveryError, OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         status = 1
-    print("\nRun summary — " + ("interrupted" if status == 130 else "failed"))
+    heading("interrupted" if status == 130 else "failed")
     if result is not None:
         organization(result, corrected)
     return status

@@ -18,12 +18,20 @@ across the collection. A dry run shows proposed changes and leaves output
 verification pending. If you decline organization, the summary identifies
 the proposed changes and confirms that nothing was written.
 
+The summary groups related findings and aligns values in columns. Narrow
+terminals stack labels above values. Redirected logs keep each row on one
+line. A split run lists each output by title. When recovery selects a split,
+the summary explains the first incompatible stream layout.
+
 The summary separates three kinds of findings.
 
 - **Organization and metadata.** The index audit distinguishes exact and
   inferred matches, missing navigation blocks and unresolved placement.
   When disc managers can be compared across the collection, it counts
-  confirmed title placements, revised proposals and unconfirmed matches.
+  assessed and confirmed title placements and revised proposals. An
+  unresolved audit lists the files and [reasons blocking organization](recovery.md#check-for-mixed-or-misnamed-vobs).
+  The optional JSON exposes these separately in `index_audit.blockers`.
+  The existing `index_audit.issues` list also includes proposed changes.
   It counts VOB path changes and rebuilt IFO/BUP files in confirmed copies.
   The MKV metadata line lists imported language tags, subtitle palettes and
   chapter markers, including fallback title boundaries when applicable.

@@ -199,6 +199,10 @@ class Media(unittest.TestCase):
             self.assertIn("Run summary — 2 MKV files created", log)
             self.assertIn("Verification  2 passed, 0 damaged", log)
             self.assertIn(f"{packets} packets, counts and SHA-256 matched", log)
+            summary = log.split("Run summary — ")[-1]
+            self.assertIn("Output checks", summary)
+            self.assertIn(f"{name}.title-02.mkv", summary)
+            self.assertEqual("Reason for split" in summary, flag == "--recover")
             for i in (1, 2):
                 info = probe(self.root / f"{name}.title-{i:02}.mkv")
                 self.assertEqual(len(info["streams"]), i + 1)

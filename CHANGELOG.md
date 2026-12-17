@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Console reports
+
+- Align summary fields, wrap long values and explain automatic splits.
+- Show which files block reorganization, including competing indexes,
+  overlapping VOBs and gaps in sector coverage. Include the blocking reasons
+  in `index_audit.blockers` in the optional JSON report.
+
 ### Corrections
 
 - Resolve independent discs before mixed title assignments. Allow separate

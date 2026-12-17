@@ -41,8 +41,23 @@ the original files and never prompt or copy files.
 After confirmation the app remuxes only the verified copies, including all
 their subfolders. The combined output still goes in the original collection.
 You can also select an existing `organized` folder directly as input.
-An unresolved audit warns and skips reorganization. Check the evidence
-before trusting filename order. Use `--strict` to stop on warnings.
+An unresolved audit warns and skips reorganization. The run summary lists
+the blocking evidence under **Why the index audit stopped**, including when
+`--strict` stops the run. Check the following before trusting filename order.
+
+- **Gap.** The index describes sectors that no matched VOB covers. Use the
+  neighboring paths, inclusive sector range and byte count to look for another
+  extracted copy. A suggested filename comes from the sequence of adjacent
+  names. Confirm any candidate by rerunning `--dry-run` on a working copy.
+  A matching name or size alone cannot establish ownership.
+- **Overlap.** Two matched files claim some of the same sectors. Compare
+  their contents and keep both originals until you know why they overlap.
+- **Competing matches or conflicting indexes.** Check the listed IFO and
+  BUP files against their original folders. Several discs can share the
+  same navigation pattern. Renaming a VOB cannot resolve identical maps.
+
+A clean sector scan covers only the files that were read. It cannot rule
+out an absent part. Clock repair cannot reconstruct missing footage.
 
 The audit pairs byte-identical title-set IFOs and BUPs across folders and
 matches embedded NAV sector numbers and positions against all menu and title

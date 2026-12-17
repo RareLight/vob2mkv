@@ -13,7 +13,7 @@ from .discovery import digest
 from .remux import destination, preflight, staging
 from .evidence import spool
 from .review import finish_derivative
-from .summary import count
+from .summary import count, heading
 
 
 def pictures(path):
@@ -124,7 +124,7 @@ def main():
         held = len(result["timeline"])
         finish_derivative(src, original, dst, result, output, sidecar, receipt)
     print(f"Created {dst}. Verified {result['verified_frames']} pictures.")
-    print(f"Run summary — {count(held, 'picture')} replaced with a preceding frame in the FFV1 copy.")
+    heading(f"{count(held, 'picture')} replaced with a preceding frame in the FFV1 copy.")
     print("  Picture timing and copied tracks verified. Archive unchanged.")
 
 

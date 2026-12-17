@@ -68,6 +68,9 @@ The scanner accounts for the MPEG timestamp rollover and rechecks each group.
 
 Joining requires compatible stream IDs, order, timing and media parameters.
 If the layouts differ, use `--split-titles` or let `--recover` split automatically.
+The console identifies the first difference. FFmpeg matches streams by
+position when joining, so DVD navigation data in a different position can
+require a split even when the picture and sound formats match.
 For example, `Performance.title-01.mkv` and `Performance.title-02.mkv` go
 beside the respective title sources by default. A destination with a directory
 keeps them together there. The collection gets one manifest and, if requested,

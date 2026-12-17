@@ -6,8 +6,9 @@ import subprocess
 import tempfile
 from contextlib import contextmanager, ExitStack
 
-from .analysis import RecoveryError, layout, media
+from .analysis import RecoveryError, layout_difference, media
 from .clocks import clock_filters
+from .findings import Finding
 from .authored import markers, common_languages, palette
 
 
@@ -17,12 +18,16 @@ def destination(name, origin):
 
 
 def jobs_for(titles, output, split, recover, notes, beside_sources=False):
-    incompatible = any(layout(t.info) != layout(titles[0].info) for t in titles[1:])
-    if incompatible and not split:
-        if not recover:
-            raise RecoveryError("Incompatible title layouts. Use --split-titles to preserve tracks.")
-        notes.append("Incompatible title layouts, writing separate files")
-        split = True
+    if not split:
+        for i, title in enumerate(titles[1:], 2):
+            reason = layout_difference(titles[0].info, title.info)
+            if reason:
+                message = f"Incompatible title layouts for titles 1 and {i}: {reason}."
+                if not recover:
+                    raise RecoveryError(message + " Use --split-titles to preserve tracks.")
+                notes.append(Finding("layout_split", message + " Writing separate files.", stage="planning"))
+                split = True
+                break
     if not split and any(s["codec_name"] == "dvd_subtitle" for s in media(titles[0].info)) and not palette(titles):
         notes.append("No shared reliable DVD subtitle palette. Consider --split-titles")
     if split:

@@ -24,9 +24,11 @@ class Audit:
     warnings: list = field(default_factory=list)
     organization: dict = field(default_factory=dict)
     title_placement: list = field(default_factory=list)
+    blockers: list = field(default_factory=list)
 
     def report(self):
         return {"status": self.status, "issues": self.issues, "matches": self.matches,
+                "blockers": self.blockers,
                 "managers": self.managers, "organization": self.organization,
                 "warnings": self.warnings, "title_placement": self.title_placement}
 
@@ -115,16 +117,18 @@ def collect_evidence(root, fileset=None):
             copies[sha].append(rel)
             tables.setdefault(sha, entries)
         if not valid:
-            problems.append(f"{stem}: missing usable index")
+            problems.extend(f"{rel}: unusable index ({invalid[rel]}). Check for an intact IFO or BUP."
+                            for rel in pair)
         elif len(valid) > 1:
             conflicts.append((stem, valid))
     for sha, pair in copies.items():
         if len({p.suffix.lower() for p in pair}) != len(pair):
-            problems.append(f"{pair[0]}: duplicate indexes")
+            problems.append("Duplicate indexes with the same contents: " + ", ".join(map(str, pair)))
         maps.extend(tables[sha])
     for stem, valid in conflicts:
         if any(len(copies[sha]) != 2 for sha in valid):
-            problems.append(f"{stem}: conflicting indexes without matching backups")
+            problems.append("Conflicting indexes without matching backups: "
+                            + ", ".join(map(str, indexes[stem])))
     return Evidence(frozenset(inventory), digests, invalid, copies, tables,
                     tuple(maps), tuple(files), managers, tuple(problems), tuple(changes), coverage)
 
@@ -156,24 +160,57 @@ def match_part(maps, start, end, blocks):
         return PartMatch(exact[0])
     if not exact and len(inferred) == len(partial) == 1:
         return PartMatch(*inferred[0])
-    reasons = [f"{len(exact)} exact index matches, not assigned"]
-    if not exact and partial:
-        reasons.append("partial match only: " + ", ".join(partial))
-    return PartMatch(None, alternatives=tuple(reasons))
+    if exact:
+        names = ", ".join(f"{m.prefix} ({'menu' if m.menu else 'title'})" for m in exact)
+        reason = f"{len(exact)} exact index matches: {names}. Check which disc owns this VOB."
+    elif partial:
+        reason = "partial match only: " + ", ".join(partial) + ". Check for damaged or mixed files."
+    else:
+        reason = (f"No index matches the navigation data for sectors {start:,}–{end-1:,}. "
+                  "Check for a missing title-set IFO or BUP.")
+    return PartMatch(None, alternatives=(reason,))
+
+
+def gap_detail(start, end, left, right):
+    size = end - start
+    reason = f"gap at sectors {start:,}–{end-1:,} ({size:,} sectors, {size*SECTOR:,} bytes)"
+    if left and right:
+        reason += f" between {left} and {right}"
+        # A numbering gap is a search hint only. It cannot assign a VOB.
+        match = re.fullmatch(r"(VTS_\d{2}_)([1-7])\.VOB", left.name, re.I)
+        if match and left.parent == right.parent:
+            prefix, first = match.groups()
+            if right.name.upper() == f"{prefix.upper()}{int(first)+2}.VOB":
+                name = left.with_name(f"{prefix}{int(first)+1}.VOB")
+                return f"{reason}. Look for {name} or a renamed copy in other backups."
+    elif left:
+        reason += f" after {left}"
+    elif right:
+        reason += f" before {right}"
+    return reason + ". Check other backups for missing or unmatched footage."
 
 
 def coverage_issues(mapping, parts):
+    """Track the file extending coverage farthest, including nested overlaps."""
     problems = []
     if len(parts) > (1 if mapping.menu else 9):
-        problems.append("too many parts")
-    expected = 0
-    for start, end, *_ in parts:
-        if start != expected:
-            issue = "gap" if start > expected else "overlap"
-            problems.append(f"{issue} at sector {expected}, next starts at {start}")
-        expected = max(expected, end)
-    if expected != mapping.end:
-        problems.append(f"gap from sector {expected} to {mapping.end - 1}")
+        problems.append("too many parts: " + ", ".join(str(p[2]) for p in parts if len(p) > 2))
+    expected, previous = 0, None
+    for part in parts:
+        start, end = part[:2]
+        current = part[2] if len(part) > 2 else None
+        if start > expected:
+            problems.append(gap_detail(expected, start, previous, current))
+        elif start < expected:
+            names = f" between {previous} and {current}" if current and previous else ""
+            problems.append(f"overlap at sectors {start:,}–{min(expected, end)-1:,}{names}. "
+                            "Check for duplicate or overlapping VOBs.")
+        if end > expected:
+            expected, previous = end, current
+    if expected < mapping.end:
+        problems.append(gap_detail(expected, mapping.end, previous, None))
+    elif expected > mapping.end:
+        problems.append(f"Footage extends past the last indexed sector {mapping.end-1:,}")
     return tuple(problems)
 
 
@@ -217,7 +254,7 @@ def audit(root, fileset=None, include_menus=False):
             problems.append("No title-set IFO or BUP files")
         return Audit(status,
                      problems + changes, {}, [], managers=records, warnings=warnings,
-                     organization=coverage)
+                     organization=coverage, blockers=problems if status == "unresolved" else [])
 
     assigned, inferred, gaps = match_parts(root, evidence, problems)
     # If multiple discs' first VOBs are together, that folder alone cannot
@@ -264,7 +301,7 @@ def audit(root, fileset=None, include_menus=False):
         prefix = prefixes[m.prefix]
         label = f"{prefix} {'menu' if m.menu else 'title'}"
         parts = assigned[m]
-        problems.extend(f"{label}: {reason}" for reason in gaps[m])
+        problems.extend(f"{m.prefix} ({'menu' if m.menu else 'title'}): {reason}" for reason in gaps[m])
         for i, (start, end, rel, sha, count) in enumerate(parts, 1):
             finding = {"file": rel, "set": label, "first_sector": start,
                        "last_sector": end - 1, "nav_blocks": count, "sha256": sha.hex()}
@@ -298,7 +335,8 @@ def audit(root, fileset=None, include_menus=False):
         for record in records:
             record.pop("shared_candidates", None)
         return Audit("unresolved", problems + changes, {}, findings,
-                     managers=records, warnings=warnings, organization=coverage, title_placement=placement)
+                     managers=records, warnings=warnings, organization=coverage, title_placement=placement,
+                     blockers=problems)
 
     # Keep the displaced bytes of a damaged index outside DVD discovery.
     # A replacement may be useful for playback but is not the original.

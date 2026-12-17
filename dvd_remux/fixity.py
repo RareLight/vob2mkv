@@ -5,6 +5,7 @@ import re
 
 from .analysis import RecoveryError
 from .discovery import digest
+from .summary import heading
 
 
 def write_manifest(staged, destination, sources, products, required=()):
@@ -55,4 +56,4 @@ def check_manifest(path):
     if not count or failed:
         raise RecoveryError(f"Manifest verification failed ({len(failed)} of {count} entries failed): "
                             + (", ".join(failed) or "empty manifest"))
-    print(f"Run summary — SHA-256 verified for {count} files. No changes made.")
+    heading(f"SHA-256 verified for {count} files. No changes made.")

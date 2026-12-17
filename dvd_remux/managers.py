@@ -332,9 +332,11 @@ def resolve_titles(profiles, slots, proposed, copies, tables, assigned, problems
     assignment = unique_assignment(candidates)
     if not assignment or any(p not in confirmed[k] for k, p in assignment.items()):
         if any(proposed[k] not in candidates[k] for k in proposed):
-            problems.append("Manager evidence conflicts with the proposed title placement")
+            conflicts = ", ".join(str(copies[k][0]) for k in proposed if proposed[k] not in candidates[k])
+            problems.append(f"Manager evidence conflicts with the proposed title placement for {conflicts}")
         elif repeated or any(len(paths & manager_homes) > 1 for paths in folders.values()):
-            problems.append("Manager evidence cannot uniquely place the mixed title sets")
+            indexes = ", ".join(str(copies[k][0]) for k in proposed)
+            problems.append(f"Manager evidence cannot uniquely place the mixed title sets: {indexes}")
         return {}, records
 
     for sha, target in assignment.items():

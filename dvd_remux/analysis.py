@@ -77,10 +77,22 @@ def signature(stream):
     return tuple(stream.get(k) for k in PARAMETERS)
 
 
-def layout(info):
-    # concat demuxer matches by position, including the discarded NAV stream.
-    return [(s.get("id"), s.get("time_base"), s.get("r_frame_rate"), signature(s))
-            for s in info.get("streams", [])]
+def layout_difference(first, other):
+    """The concat demuxer matches by position, including discarded NAV data."""
+    left, right = first.get("streams", []), other.get("streams", [])
+    if len(left) != len(right):
+        return f"{len(left)} streams versus {len(right)}"
+    if [s["codec_type"] for s in left] != [s["codec_type"] for s in right]:
+        def order(streams):
+            return ", ".join("DVD navigation" if s.get("codec_name") == "dvd_nav_packet"
+                             else s["codec_type"] for s in streams)
+        return f"stream order differs ({order(left)} versus {order(right)})"
+    for i, (a, b) in enumerate(zip(left, right), 1):
+        for key in ("id", "time_base", "r_frame_rate", *PARAMETERS):
+            if a.get(key) != b.get(key):
+                return (f"stream {i} {key.replace('_', ' ')} differs "
+                        f"({a.get(key)} versus {b.get(key)})")
+    return None
 
 
 def boundary(last, end, start):

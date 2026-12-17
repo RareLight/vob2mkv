@@ -131,7 +131,13 @@ class IndexAudit(unittest.TestCase):
 
     def test_missing_or_ambiguous_never_copied(self):
         (self.b / "VTS_01_2.VOB").unlink()
-        self.assertIn("gap", self.audit("--dry-run"))
+        for args, status in [(("--dry-run",), 0), (("--strict",), 1)]:
+            log = self.audit(*args, status=status)
+            summary = log.split("Run summary — ")[-1]
+            self.assertIn("Why the index audit stopped", summary)
+            self.assertIn("A/VTS_01_0.IFO", summary)
+            self.assertIn("gap", summary)
+            self.assertIn("No files reorganized", summary)
         (self.b / "duplicate.vob").write_bytes((self.a/"VTS_01_2.VOB").read_bytes())
         self.audit(answer="Y\n")
         self.assertFalse(self.dest.exists())

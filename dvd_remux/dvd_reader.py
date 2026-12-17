@@ -75,8 +75,10 @@ def navigation(path, minimum=3):
                         blocks.append(((offset + sector) // SECTOR, lbn))
                 pos = data.find(PCI, pos + 1)
             offset += len(data)
-    if offset % SECTOR or len(blocks) < minimum:
-        raise ValueError("partial sector or too few NAV blocks")
+    if offset % SECTOR:
+        raise ValueError(f"partial sector ({offset % SECTOR:,} of {SECTOR:,} bytes at the end)")
+    if len(blocks) < minimum:
+        raise ValueError(f"too few NAV blocks ({len(blocks)} found, {minimum} required)")
     start = blocks[0][1] - blocks[0][0]
     if start < 0 or any(lbn - local != start for local, lbn in blocks):
         raise ValueError("inconsistent block numbers")

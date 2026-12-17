@@ -13,7 +13,7 @@ from .discovery import digest
 from .fixity import write_manifest
 from .indexes import audit, read_maps, SECTOR, DSI, u32
 from .remux import staging, preflight
-from .summary import count
+from .summary import count, heading
 
 
 def choose(cells, angle):
@@ -82,7 +82,7 @@ def extract(root, number, angle, dry):
     for n, chain in enumerate(meta["chains"], 1):
         print(f"PGC {n}: {len(chain['programs'])} programs, {len(chain['cells'])} cells")
     if number is None:
-        print(f"Run summary — found {count(len(meta['chains']), 'program chain')}. No files written.")
+        heading(f"found {count(len(meta['chains']), 'program chain')}. No files written.")
         return
     require(1 <= number <= len(meta["chains"]))
     chain = meta["chains"][number-1]
@@ -110,7 +110,7 @@ def extract(root, number, angle, dry):
         total = sum(b-a for _,a,b in plan)
         print(f"PGC {number}, angle {angle}: {len(plan)} ranges, {total} sectors")
         if dry:
-            print(f"Run summary — planned extraction of {total:,} sectors. No files written.")
+            heading(f"planned extraction of {total:,} sectors. No files written.")
             return
         folder = root / f".program-{number}-angle-{angle}"
         folder.mkdir()
@@ -135,7 +135,7 @@ def extract(root, number, angle, dry):
                                              cell_sector_ranges=plan, metadata=meta), indent=2)+"\n")
             write_manifest(manifest, receipt, sources, [(output,dst),(report,sidecar)])
         print(f"Verified selected VOB in {folder}. Use that folder as the remux input.")
-        print(f"Run summary — copied {total:,} sectors from PGC {number}, angle {angle}. "
+        heading(f"copied {total:,} sectors from PGC {number}, angle {angle}. "
               "Originals unchanged.")
 
 

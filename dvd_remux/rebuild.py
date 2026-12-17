@@ -11,7 +11,7 @@ from .discovery import digest
 from .fixity import write_manifest
 from .remux import staging, preflight
 from .sectors import SIZE, parse
-from .summary import count
+from .summary import count, heading
 
 
 def ranges(items, sector, reason):
@@ -116,7 +116,7 @@ def main():
     print(json.dumps(result, indent=2))
     sectors = count(result["repaired_sectors"], "sector")
     unresolved = result["unresolved_sectors"]
-    print(f"Run summary — compared {len(paths)} VOBs. Proposed replacements cover {sectors}, "
+    heading(f"compared {len(paths)} VOBs. Proposed replacements cover {sectors}, "
           f"{unresolved:,} unresolved.")
     if args.dry_run or not result["repaired_sectors"]:
         print("  No files written.")
@@ -143,7 +143,7 @@ def main():
         write_manifest(receipt, manifest, dict(zip(paths, result["source_hashes"])),
                        [(output, dst), (sidecar, report)])
     print(f"Created {dst}")
-    print(f"Run summary — replaced {sectors} in a verified copy, {unresolved:,} unresolved. "
+    heading(f"replaced {sectors} in a verified copy, {unresolved:,} unresolved. "
           "Originals unchanged.")
 
 

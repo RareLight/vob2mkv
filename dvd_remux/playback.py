@@ -14,7 +14,7 @@ from .remux import destination, preflight, staging
 from .discovery import digest
 from .evidence import spool
 from .review import event, finish_derivative
-from .summary import count
+from .summary import count, heading, row
 
 from .audio_repair import align_frames, detect, edited_samples, prepare, RATE, FRAME
 
@@ -243,12 +243,12 @@ def main():
             overlaps = sum(e["kind"] == "pcm_overlap" for e in result["timeline"])
             finish_derivative(src, baseline, dst, result, output, sidecar, receipt)
         print(f"Created {dst}. Verified video, audio samples and timing.")
-        print(f"\nRun summary — {args.bits}-bit FLAC listening copy, archive unchanged")
-        print(f"  Strict decoding rejected {count(result['strict_rejected_frames'], 'audio frame')}, "
+        heading(f"{args.bits}-bit FLAC listening copy, archive unchanged")
+        row("Strict decoding", f"rejected {count(result['strict_rejected_frames'], 'audio frame')}, "
               f"{result['undecodable_frames']:,} undecodable on both attempts.")
-        print(f"  Audio edits  {count(len(result['interpolations']), 'interpolation')}, "
+        row("Audio edits", f"{count(len(result['interpolations']), 'interpolation')}, "
               f"{count(len(result['mutes']), 'muted interval')} ({result['silence_ms']:,.2f} ms silence)")
-        print(f"  Transitions  {count(len(result['smoothed_joins_ms']), 'smoothed join')}, "
+        row("Transitions", f"{count(len(result['smoothed_joins_ms']), 'smoothed join')}, "
               + count(overlaps, "PCM crossfade"))
         return 0
     except (RecoveryError, subprocess.SubprocessError, ValueError, OSError) as exc:
