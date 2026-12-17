@@ -10,7 +10,7 @@ import unittest
 
 from dvd_remux.analysis import analyze, boundary, CLOCK
 from dvd_remux.discovery import discover
-from dvd_remux.diagnostics import DecodeWarning
+from dvd_remux.findings import Finding
 from dvd_remux.summary import console_messages, verification
 
 CLI = Path(__file__).resolve().parents[1] / "vob2mkv.py"
@@ -24,9 +24,9 @@ def probe(path):
 
 class Planning(unittest.TestCase):
     def test_console_bounds_examples_without_trimming_the_report(self):
-        messages = ["packet mismatch", "duration warning"] + [DecodeWarning(f"point {n}") for n in range(100)]
+        messages = ["packet mismatch", "duration warning"] + [Finding("decoder", f"point {n}", stage="decode") for n in range(100)]
         examples = console_messages(messages)
-        self.assertEqual(examples[:6], messages[:6])
+        self.assertEqual(examples[:6], list(map(str, messages[:6])))
         self.assertIn("95 decode locations omitted", examples[6])
         self.assertEqual(examples[7:], ["point 99"])
         self.assertEqual(len(messages), 102)

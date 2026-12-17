@@ -2,7 +2,8 @@
 from collections import Counter
 
 from .authored import common_languages, palette
-from .diagnostics import DecodeWarning, timestamp
+from .diagnostics import timestamp
+from .findings import Finding
 
 
 def count(n, noun, plural=None):
@@ -122,7 +123,9 @@ def decode_totals(events):
 
 
 def console_messages(messages):
-    positions = [i for i, message in enumerate(messages) if isinstance(message, DecodeWarning)]
+    positions = [i for i, item in enumerate(messages)
+                 if isinstance(item, Finding) and item.stage == "decode"]
+    messages = [str(item) for item in messages]
     if len(positions) <= 5:
         return messages
     omitted = set(positions[4:-1])

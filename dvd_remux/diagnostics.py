@@ -5,10 +5,7 @@ import tempfile
 
 from .timebase import playback_ms
 from .analysis import RecoveryError, seconds
-
-
-class DecodeWarning(str):
-    """A sampleable decoder message that remains a string in JSON."""
+from .findings import Finding
 
 
 def origin_ms(info):
@@ -131,4 +128,6 @@ def describe_errors(path, events):
             location = f" near {event['timestamp']}"
         if event["stream_index"] is not None:
             location += f" ({event['type']} stream {event['stream_index']}, {event['codec']})"
-        yield DecodeWarning(f"{path.name}: decode error{location}: {event['messages'][0]}")
+        yield Finding(event["category"], f"{path.name}: decode error{location}: {event['messages'][0]}",
+                      stage="decode", severity="damage", file=path.name,
+                      track=event["stream_index"], seconds=event["seconds"])
