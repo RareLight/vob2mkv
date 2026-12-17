@@ -199,3 +199,31 @@ class Reconstruction(unittest.TestCase):
         self.assertEqual(again.status, "passed", again.issues)
         self.assertFalse(any(m.get("shared_candidates") for m in again.managers))
         self.assertFalse((dest/"organized").exists())
+
+    def test_layout_permutations_preserve_metadata(self):
+        from dvd_remux.discovery import Collection
+        independent(self.root)
+        original = audit(self.root)
+        for name in ("VTS_01_0.BUP", "VTS_01_1.VOB"):
+            p = self.root/name
+            p.rename(p.with_suffix(p.suffix.lower()))
+        files = list(Collection(self.root).files)
+        left = audit(self.root, files)
+        right = audit(self.root, reversed(files))
+        self.assertEqual(left.report(), right.report())
+        self.assertEqual({p:h for p,(_,h) in original.plan.items()},
+                         {p:h for p,(_,h) in left.plan.items()})
+
+    def test_preview_and_copy_report_agree(self):
+        from dvd_remux.cli import choose_sharing, organize
+        from unittest.mock import patch
+        shared_pair(self.root)
+        original = audit(self.root)
+        with patch("builtins.input", side_effect=AssertionError):
+            preview = choose_sharing(original, True)
+        with patch("builtins.input", side_effect=["no", "yes"]):
+            chosen = choose_sharing(original, False)
+            dest = organize(self.root, chosen.plan)
+        self.assertFalse(preview.organization["verified"])
+        self.assertEqual(preview.plan, chosen.plan)
+        self.assertEqual(set(chosen.plan), {p.relative_to(dest) for p in dest.rglob("*") if p.is_file()})

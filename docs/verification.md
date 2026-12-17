@@ -182,7 +182,8 @@ where applicable. Review `ambiguous`, `unassigned`, `incomplete` and
 `conflict` entries independently of copy verification. The
 [manager audit](recovery.md#disc-manager-files) describes the decisions.
 For a [shared manager](recovery.md#shared-managers), `shared_candidates`
-lists the qualifying folders. After approval, `status` is `shared` and
+lists the qualifying folders per parent. Each planned file records its
+role as an ordinary copy, rebuild, preserved original or approved shared copy. After approval, `status` is `shared` and
 `inferred_destinations` lists the reconstructed folders. The terminal
 summary labels this inference. Each copy has its own target and hash in
 `organization.files`, while the original counts once in `covered_files`.

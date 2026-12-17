@@ -80,6 +80,10 @@ Use [clock repair](recovery.md#internal-clock-resets) for timestamp failures.
 A dry run cannot test a finished MKV. It may show an existing destination
 that would prevent a real conversion.
 
+Preview lists optional shared manager copies without accepting them. After
+any opt-ins, review the selected destinations before confirming the copy.
+A verified organized folder survives a later remux failure.
+
 Preview and execution both reject DVD PCM that needs packet clock filters,
 including under forced recovery. A clean PCM track can still be repacked.
 All split jobs are checked before staging any MKV.

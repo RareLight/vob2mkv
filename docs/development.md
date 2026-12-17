@@ -7,6 +7,8 @@
 Start with the [contribution guide](../CONTRIBUTING.md) and check the
 [stabilization plan](stabilization-plan.md) for regression fixtures,
 measurements and remaining validation limits.
+See the [implementation plan](superpowers/plans/2026-12-16-dvd-reconstruction-refactor.md)
+and [local checks](implementation-checks.md) for the current refactor.
 Use the [release checklist](release.md) for candidate builds.
 
 Preserve the standard-library Python setup and the Python 3.9 compatibility
@@ -60,8 +62,8 @@ the `setts` bitstream filter and `freezeframes` video filter.
 
 | Stage | Modules | Responsibility |
 | --- | --- | --- |
-| Invocation | [cli](../dvd_remux/cli.py), [summary](../dvd_remux/summary.py) | Parse arguments, coordinate execution, print findings and optionally write JSON. |
-| File selection | [discovery](../dvd_remux/discovery.py), [indexes](../dvd_remux/indexes.py), [managers](../dvd_remux/managers.py), [placement](../dvd_remux/placement.py), [shared managers](../dvd_remux/shared.py) | Traverse folders, identify duplicates, match navigation and manager evidence, and verify approved copies. |
+| Invocation | [cli](../dvd_remux/cli.py), [workflow](../dvd_remux/workflow.py), [summary](../dvd_remux/summary.py) | Parse arguments, coordinate execution, print findings and optionally write JSON. |
+| File selection | [discovery](../dvd_remux/discovery.py), [DVD readers](../dvd_remux/dvd_reader.py), [indexes](../dvd_remux/indexes.py), [organization](../dvd_remux/organization.py), [managers](../dvd_remux/managers.py), [placement](../dvd_remux/placement.py), [shared managers](../dvd_remux/shared.py) | Traverse folders, identify duplicates, match navigation and manager evidence, and verify approved copies. |
 | Title planning | [analysis](../dvd_remux/analysis.py), [authored](../dvd_remux/authored.py) | Probe partial and joined streams, group titles and read bounded DVD metadata. |
 | Source inventory | [sectors](../dvd_remux/sectors.py), [clocks](../dvd_remux/clocks.py) | Inspect DVD packs and construct packet-level timestamp corrections. |
 | Assembly | [remux](../dvd_remux/remux.py) | Plan destinations, build FFmpeg input and chapter metadata, stage outputs and publish without overwriting. |

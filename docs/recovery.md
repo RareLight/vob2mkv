@@ -112,13 +112,18 @@ owned a menu or whether its pictures and labels suit each recording. Review
 each disc before relying on it. Keep the source files.
 
 The offer requires an identical IFO/BUP pair, exact VOB matches and a
-single title in one title set in each immediate child disc. All discs
+single title in one title set in each candidate disc beneath the parent,
+including nested `VIDEO_TS` folders. All candidate discs
 must match the manager's chapters, program information and stream attributes.
 The audit checks direct [navigation commands](https://dvd.sourceforge.net/dvdinfo/vmi.html)
 and their title and menu targets without running them. It supports simple
 first-play and single-language manager chains with pre-commands only.
-Manager buttons, unsupported commands, missing menu targets or another
-manager group disable the offer. DVD player behavior remains unverified.
+Manager buttons, unsupported commands, missing targets and overlapping
+claims disable the offer. An independently verified disc with its own
+manager can stay alongside the group. Separate groups get independent
+yes/no choices, followed by one confirmation for the entire collection.
+A blocking conflict anywhere prevents copying. DVD player behavior
+remains unverified.
 
 Every copy gets a SHA-256 check. With `--include-menus`, the shared menu
 enters the remux once during reconstruction. A later run directly on the

@@ -80,3 +80,7 @@ to the evidence collected. Automated checks cannot replace watching and listenin
   clean working tree and matches the reviewed commit.
 - [ ] Record the version, commit, tool matrix, manual checks, unresolved
   risks and release decision. Tag and publish only after maintainer approval.
+
+For mixed collections, compare nested manager offers, declined and approved
+copies, and a fresh audit of the entire organized collection. Confirm that
+an unresolved competing NAV map blocks all copying.

@@ -4,6 +4,8 @@
 
 ### Corrections
 
+- Resolve independent discs before mixed title assignments. Allow separate
+  consent for nested shared managers while checking the full collection.
 - Measure simultaneous A/V changes together and reject unsupported DVD
   PCM clock repairs in preview.
 - Match split MKVs to their collection reports for playback diagnostics.

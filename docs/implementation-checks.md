@@ -62,3 +62,13 @@ Archive planning owns job eligibility, inventory and expected hashes. The
 executor consumes those same job records. Projected sharing uses the first
 approved menu target. Rechecked collisions, PCM rejection, changed inputs
 and failed report publication with the new execution boundary.
+
+## F — Independent placement and sharing
+
+Project checks and 139 tests passed. Adding a complete self-contained disc
+no longer changes the mixed pair's destinations. External exact matches,
+competing slot claims and incomplete coverage still block publication.
+The global solver agreed with exhaustive enumeration through four slots.
+Nested parent offers changed from zero to one as intended. Two eligible
+parents can receive different answers. A fresh audit of an approved shared
+collection proposes no further copy. These are synthetic results only.
