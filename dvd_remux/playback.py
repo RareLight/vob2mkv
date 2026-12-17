@@ -19,8 +19,8 @@ from .evidence import spool, write_json
 from .review import event, inherit_timeline
 from .summary import count
 
-RATE = 48000
-FRAME = 1536  # 32 ms AC-3
+from .audio_repair import align_frames, RATE, FRAME
+
 MS = RATE // 1000
 WINDOW = 4 * MS
 
@@ -295,30 +295,7 @@ def convert(src, dst, bits):
     preflight([(dst, [])], False, {dst: src.stat().st_size + encoded}, [(folder, scratch)])
     clean = decode(src, folder, "strict", channels, True, codec, rate)
     alt = decode(src, folder, "fallback", channels, False, codec, rate)
-    if times[0] < 0:
-        # Matroska encoder priming may trim the first AC-3 packet.
-        if (codec != "ac3" or len(clean) != len(times) or list(clean) != list(alt)
-                or next(iter(clean), None) != 0 or not -FRAME < times[0] < 0
-                or any(abs(a-b)>ms for a,b in zip(times[1:],list(clean)[1:]))):
-            raise RecoveryError("Uncertain audio priming")
-        times = list(clean)
-    if codec.startswith("pcm"):
-        # FFmpeg reconstructs fractional-millisecond PCM starts. Pair only
-        # equal-length, ordered lists within Matroska rounding tolerance.
-        for frames in (clean, alt):
-            if len(frames) != len(times) or any(abs(t-u) > ms for t,u in zip(times,frames)):
-                raise RecoveryError("PCM frame timing does not match the archive")
-        if list(clean) != list(alt) or any(b <= a for a,b in zip(clean,list(clean)[1:])):
-            raise RecoveryError("Ambiguous PCM frame order")
-        times = list(clean)
-    if not alt or (set(clean) | set(alt)) - set(times):
-        raise RecoveryError("Decoded frame timestamps do not match the archive")
-    lengths = {}
-    for t in times:
-        sizes = {d[t][1] for d in (clean,alt) if t in d}
-        if len(sizes) > 1 or (not sizes and codec.startswith("pcm")):
-            raise RecoveryError("Uncertain audio sample count")
-        lengths[t] = sizes.pop() if sizes else (1536 if codec == "ac3" else 1152)
+    times, lengths = align_frames(times, clean, alt, codec, rate)
     bridges, overlaps = [], []
     kept, mutes, joins = prepare(folder, times, channels, {t:v[0] for t,v in clean.items()},
                                  {t:v[0] for t,v in alt.items()}, lengths, bridges, rate,

@@ -83,3 +83,35 @@ class SelectiveAudio(unittest.TestCase):
                 self.assertEqual(result["start_ms"], 33)
                 self.assertTrue(result["video_verified"] and result["pcm_verified"])
             self.assertEqual(src.read_bytes(), data)
+
+    def test_audio_alignment_contract(self):
+        from dvd_remux.audio_repair import align_frames
+        from dvd_remux.analysis import RecoveryError
+        for rate in (48000, 96000):
+            ms = rate//1000
+            frames = {0: (0, ms//2), ms//2: (2*ms, ms//2)}
+            self.assertEqual(align_frames([0,0], frames, frames, "pcm_s16be", rate)[0],
+                             [0, ms//2])
+            with self.assertRaises(RecoveryError):
+                align_frames([0,3*ms], frames, frames, "pcm_s16be", rate)
+        frames = {0: (0,1500), 1500: (6000,1536)}
+        self.assertEqual(align_frames([-36,1500], frames, frames, "ac3", RATE)[0], list(frames))
+        for codec, length in (("ac3",1536), ("mp2",1152), ("mp3",1152)):
+            _, sizes = align_frames([0,length], {}, {0:(0,length)}, codec, RATE)
+            self.assertEqual(sizes, {0:length,length:length})
+            with self.assertRaises(RecoveryError):
+                align_frames([0], {0:(0,10)}, {0:(0,11)}, codec, RATE)
+
+    def test_aligned_float_reference(self):
+        from dvd_remux.playback import prepare
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            sound = array("f", [.15,-.15]*FRAME)
+            (folder/"strict.pcm").write_bytes(sound.tobytes()*2)
+            (folder/"fallback.pcm").write_bytes(b"")
+            prepare(folder, [0, 2*FRAME], 2, {0:0, 2*FRAME:FRAME*8}, {})
+            data = array("f", (folder/"aligned.pcm").read_bytes())
+            self.assertEqual(data[:2*(FRAME-96)], sound[:-192])
+            self.assertEqual(data[-2*(FRAME-96):], sound[192:])
+            self.assertFalse(any(data[FRAME*2:FRAME*4]))
+            self.assertNotEqual(data[(FRAME-95)*2], sound[(FRAME-95)*2])
