@@ -190,8 +190,41 @@ def decide_managers(root, groups, profiles, title_sources, exact, changed):
     return ManagerDecision(records, warnings, problems, changes, actions, repairs)
 
 
-def place_titles(root, groups, copies, tables, assigned, proposed, problems, incomplete):
-    """Resolve an entire set of disc slots before changing any title prefix."""
+def independent_groups(copies, tables, assigned, proposed, profiles, slots):
+    """Isolate only self-contained, positively identified local sets.
+
+    A local pair with missing footage remains blocked by its coverage check. A shared descriptor
+    by itself creates no competing claim on a fully accounted local disc.
+    """
+    by_home, claims = defaultdict(list), defaultdict(set)
+    for key, prefix in proposed.items():
+        by_home[prefix.parent].append(key)
+        folders = {p.parent for p in copies[key]}
+        folders.update(rel.parent for m in tables[key] for _, _, rel, _, _ in assigned[m])
+        for folder in folders | {prefix.parent}:
+            claims[folder].add(key)
+    remaining = set(proposed)
+    unplaced = dict(slots)
+    for home, keys in by_home.items():
+        local = {slot: spec for slot, spec in slots.items() if slot.parent == home}
+        if (not local or len(keys) != len(local) or claims[home] != set(keys)
+                or {proposed[k] for k in keys} != set(local)):
+            continue
+        if any(len(copies[k]) != 2 or any(p.parent != home for p in copies[k])
+               or any(any(rel.parent != home for _, _, rel, _, _ in assigned[m])
+                      for m in tables[k])
+               or not profiles[k].programs
+               or compare(profiles[k], local[proposed[k]])[0] is not True for k in keys):
+            continue
+        remaining.difference_update(keys)
+        for slot in local:
+            unplaced.pop(slot)
+        yield keys, local
+    if remaining:
+        yield [k for k in proposed if k in remaining], unplaced
+
+
+def place_titles(root, groups, copies, tables, assigned, proposed, problems, gaps):
     if not groups:
         return {}, {}, []
     profiles = {sha: title_profile(root/pair[0], tables[sha]) for sha, pair in copies.items()}
@@ -209,23 +242,33 @@ def place_titles(root, groups, copies, tables, assigned, proposed, problems, inc
             return profiles, {}, []
         slots.update({folder/f"VTS_{n:02}": slot for n, slot in info.items()})
 
-    # A loose manager above multiple discs may belong to any of them. Leave
-    # partial inventories to the forward audit and never infer missing discs.
-    if incomplete or problems or len(slots) != len(profiles):
-        return profiles, {}, []
+    resolved, placement = {}, []
+    for keys, local in independent_groups(copies, tables, assigned, proposed, profiles, slots):
+        if len(keys) != len(local) or any(gaps[m] for k in keys for m in tables[k]):
+            continue
+        chosen, evidence = resolve_titles({k: profiles[k] for k in keys}, local,
+                                          {k: proposed[k] for k in keys}, copies, tables, assigned, problems)
+        resolved.update(chosen)
+        placement.extend(evidence)
+    return profiles, resolved, placement
+
+
+def resolve_titles(profiles, slots, proposed, copies, tables, assigned, problems):
+    """Evaluate a balanced group once, preserving every unknown candidate."""
     homes = {p.parent for p in proposed.values()}
     manager_homes = {p.parent for p in slots}
     counts = Counter(proposed.values())
     repeated = len(counts) != len(proposed)
     if (not repeated and homes != manager_homes) or any(
             p in home.parents for p in manager_homes for home in homes):
-        return profiles, {}, []
+        return {}, []
 
     records = []
     candidates = {}
     folders = {}
     confirmed = {}
-    for sha, pair in copies.items():
+    for sha in profiles:
+        pair = copies[sha]
         folders[sha] = {p.parent for p in pair}
         folders[sha].update(rel.parent for m in tables[sha] for _, _, rel, _, _ in assigned[m])
     for sha, title in profiles.items():
@@ -247,7 +290,7 @@ def place_titles(root, groups, copies, tables, assigned, proposed, problems, inc
             problems.append("Manager evidence conflicts with the proposed title placement")
         elif repeated or any(len(paths & manager_homes) > 1 for paths in folders.values()):
             problems.append("Manager evidence cannot uniquely place the mixed title sets")
-        return profiles, {}, records
+        return {}, records
 
     for sha, target in assignment.items():
         if target.parent == proposed[sha].parent:
@@ -256,9 +299,9 @@ def place_titles(root, groups, copies, tables, assigned, proposed, problems, inc
         # indistinguishable from the opposite swap of the whole title sets.
         if len(folders[sha]) == 1 and counts[proposed[sha]] == 1:
             problems.append(f"{proposed[sha]}: cannot distinguish swapped managers from swapped titles")
-            return profiles, {}, records
+            return {}, records
     for record, sha in zip(records, profiles):
         record["target"] = assignment[sha]
         if assignment[sha] != proposed[sha]:
             print(f"Manager evidence: {record['index']} -> {assignment[sha]}")
-    return profiles, assignment, records
+    return assignment, records

@@ -214,3 +214,40 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(originals, {p: p.read_bytes() for p in originals})
         self.assertEqual(audit(dest).status, "passed")
         check_manifest(self.root/"output.sha256")
+
+    def test_assignment_agrees_with_enumeration(self):
+        from itertools import permutations
+        from dvd_remux.placement import unique_assignment
+        for n in range(1,5):
+            items = range(n)
+            perms = list(permutations(items))
+            for mask in range(1 << (n*n)):
+                matrix = {i: {j for j in items if mask & (1 << (i*n+j))} for i in items}
+                valid = [p for p in perms if all(v in matrix[k] for k,v in enumerate(p))]
+                expected = dict(enumerate(valid[0])) if len(valid) == 1 else None
+                self.assertEqual(unique_assignment(matrix), expected)
+
+    def test_unrelated_disc_does_not_change_placement(self):
+        from .test_reconstruction import independent
+        self.mixed(title(self.left), title(self.right, audio=b"de"))
+        before = audit(self.root)
+        independent(self.root/"C")
+        after = audit(self.root)
+        self.assertEqual(before.plan, {p:v for p,v in after.plan.items() if p.parts[0] != "C"})
+        self.assertEqual(before.title_placement, [r for r in after.title_placement
+                                                 if r["index"].parts[0] != "C"])
+
+    def test_cross_folder_competitor_blocks_local_guess(self):
+        from .test_reconstruction import independent
+        self.mixed(title(self.left), title(self.right, audio=b"de"))
+        independent(self.root/"C", self.left)
+        self.assertFalse(audit(self.root).plan)
+
+    def test_unresolved_group_blocks_publication(self):
+        from .test_reconstruction import independent
+        self.mixed(title(self.left), title(self.right, audio=b"de"))
+        independent(self.root/"C")
+        (self.root/"C/VTS_01_1.VOB").unlink()
+        result = audit(self.root)
+        self.assertFalse(result.plan)
+        self.assertTrue(any("target" in r for r in result.title_placement))

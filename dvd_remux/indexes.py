@@ -225,14 +225,15 @@ def audit(root, fileset=None, include_menus=False):
     title_starts = Counter(rel.parent for m, parts in assigned.items() if not m.menu
                            for start, _, rel, _, _ in parts if start == 0)
     proposed = {}
-    uncertain = []
+    uncertain = defaultdict(list)
     for sha, pair in copies.items():
         source = next((p for p in pair if p.suffix.lower() == ".ifo"), pair[0])
-        proposed[sha] = set_prefix(source, pair, assigned[tables[sha][-1]], title_starts, uncertain)
+        proposed[sha] = set_prefix(source, pair, assigned[tables[sha][-1]], title_starts, uncertain[sha])
     profiles, resolved, placement = place_titles(
-        root, managers, copies, tables, assigned, proposed, problems, any(gaps.values()))
-    if not resolved:
-        problems.extend(uncertain)
+        root, managers, copies, tables, assigned, proposed, problems, gaps)
+    for sha in proposed:
+        if sha not in resolved:
+            problems.extend(uncertain[sha])
     prefixes = {}
     disc_profiles, title_sources = defaultdict(dict), {}
     index_repairs = 0
