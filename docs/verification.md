@@ -7,6 +7,9 @@ Did its demuxed media survive the remux on the intended timeline? Does the
 result decode? A recording can pass the second check and still contain
 visible or audible damage.
 
+Changes on both tracks at the same elapsed tick are evaluated together.
+A shared timing step alone does not introduce relative drift.
+
 ## Read the terminal summary
 
 Every remux ends with a **Run summary**, even without `--report`. It totals

@@ -1,6 +1,7 @@
 """Map source evidence to actual playback positions without retiming media."""
 from collections import Counter, deque
 import heapq
+from itertools import groupby
 
 from .evidence import Rows, rows
 from .analysis import media, seconds
@@ -70,17 +71,21 @@ def excursions(video, audio, track):
     confidence = "limited" if audio.incomplete or video.incomplete else "observed"
     changes = heapq.merge(((t, 0, v) for t, v in video.changes),
                           ((t, 1, v) for t, v in audio.changes), key=lambda x: x[0])
-    for t, side, value in changes:
+    for t, simultaneous in groupby(changes, key=lambda change: change[0]):
         if t >= end:
             break
-        if value is not None:
-            values[side] = value
+        rebase = False
+        for _, side, value in simultaneous:
+            if value is None:
+                rebase = True
+            else:
+                values[side] = value
         delta = abs(values[1] - values[0] - baseline)
-        if value is None or delta <= 1800:
+        if rebase or delta <= 1800:
             if start is not None and t > start:
                 yield dict(track=track, peak_ms=round(peak/90, 3), start_ms=start/90,
                            end_ms=t/90, confidence=confidence)
-            if value is None:
+            if rebase:
                 baseline = values[1] - values[0]
             start, peak = None, 0
         elif delta >= 7200 or start is not None:

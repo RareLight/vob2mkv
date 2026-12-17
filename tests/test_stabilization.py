@@ -72,6 +72,25 @@ class Stability(unittest.TestCase):
         self.assertLessEqual(result["timing"]["anchor_error_ms"], 1.023)
         self.assertEqual(result["timing"]["max_intentional_shift_ms"], 0)
 
+    def test_simultaneous_cadence_changes(self):
+        from dvd_remux.review import Cadence, excursions
+        for jump in (0, 9000, 27000):
+            video, audio = Cadence(True), Cadence(False)
+            for clock, step in ((video, 3600), (audio, 2880)):
+                for tick in range(0, 450000, step):
+                    offset = 9000 if clock is audio and tick >= 72000 else 0
+                    clock.add(tick + offset + (jump if tick >= 144000 else 0), step)
+                clock.flush()
+            events = list(excursions(video, audio, 2))
+            self.assertEqual(events, [dict(track=2, peak_ms=100, start_ms=800,
+                                           end_ms=5000, confidence="observed")], jump)
+        video.changes = [(72000, 9000), (144000, None)]
+        audio.changes = [(72000, 9000), (144000, 27000)]
+        self.assertEqual(list(excursions(video, audio, 1)), [])
+        audio.changes = [(72000, -9000), (144000, 27000)]
+        event, = excursions(video, audio, 3)
+        self.assertEqual((event["peak_ms"], event["end_ms"]), (200, 1600))
+
     def test_drift_returns_to_original_offset(self):
         for step in (15, 22):
             data = bytearray(self.video)
