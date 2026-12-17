@@ -89,3 +89,24 @@ class Reconstruction(unittest.TestCase):
         self.assertFalse(hasattr(facts, "plan"))
         (root/"bad.IFO").write_bytes(b"broken")
         self.assertIn(Path("bad.IFO"), collect_evidence(root).invalid)
+
+    def test_nav_thresholds_and_competitors(self):
+        from dvd_remux.indexes import match_part, Map
+        mapping = Map(Path("A"), False, 101, tuple(range(100)))
+        blocks = tuple(n for n in mapping.addresses if n not in (17,43))
+        match = match_part([mapping], 0, 101, blocks)
+        self.assertEqual(match.missing_nav, (17,43))
+        other = Map(Path("B"), False, 101, tuple(range(99)))
+        for maps, data in (([mapping], blocks[:-1]), ([mapping], blocks+(100,)),
+                           ([mapping, other], blocks)):
+            self.assertIsNone(match_part(maps, 0, 101, data).mapping)
+        tiny = Map(Path("A"), False, 31, tuple(range(31)))
+        self.assertIsNone(match_part([tiny], 0, 31, tiny.addresses[:-1]).mapping)
+
+    def test_coverage_boundaries(self):
+        from dvd_remux.indexes import coverage_issues, Map
+        mapping = Map(Path("A"), False, 10, (0, 2, 6))
+        self.assertEqual(coverage_issues(mapping, [(0,5),(5,10)]), ())
+        for parts in ([], [(0,11)], [(0,9)], [(0,3),(4,10)], [(0,6),(5,10)]):
+            self.assertTrue(coverage_issues(mapping, parts))
+        self.assertTrue(coverage_issues(Map(Path("A"), True, 10, (0,)), [(0,5),(5,10)]))

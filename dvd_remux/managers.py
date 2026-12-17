@@ -183,7 +183,7 @@ def plan_managers(root, groups, plan, changes, problems, titles=None, *, exact=T
     return records, warnings, repairs
 
 
-def place_titles(root, groups, copies, tables, assigned, proposed, problems):
+def place_titles(root, groups, copies, tables, assigned, proposed, problems, incomplete):
     """Resolve an entire set of disc slots before changing any title prefix."""
     if not groups:
         return {}, {}, []
@@ -204,7 +204,7 @@ def place_titles(root, groups, copies, tables, assigned, proposed, problems):
 
     # A loose manager above multiple discs may belong to any of them. Leave
     # partial inventories to the forward audit and never infer missing discs.
-    if problems or len(slots) != len(profiles):
+    if incomplete or problems or len(slots) != len(profiles):
         return profiles, {}, []
     homes = {p.parent for p in proposed.values()}
     manager_homes = {p.parent for p in slots}
@@ -213,18 +213,6 @@ def place_titles(root, groups, copies, tables, assigned, proposed, problems):
     if (not repeated and homes != manager_homes) or any(
             p in home.parents for p in manager_homes for home in homes):
         return profiles, {}, []
-
-    # No manager can supply omitted video or arbitrate overlapping parts.
-    # Leave detailed diagnostics to the sector audit.
-    for maps in tables.values():
-        for m in maps:
-            expected = 0
-            for start, end, *_ in sorted(assigned[m]):
-                if start != expected:
-                    return profiles, {}, []
-                expected = end
-            if expected != m.end:
-                return profiles, {}, []
 
     records = []
     candidates = {}

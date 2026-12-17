@@ -131,10 +131,82 @@ def collect_evidence(root, fileset=None):
                     tuple(maps), tuple(files), managers, tuple(problems), tuple(changes), coverage)
 
 
+@dataclass(frozen=True)
+class PartMatch:
+    mapping: object
+    missing_nav: tuple = ()
+    alternatives: tuple = ()
+
+
+def match_part(maps, start, end, blocks):
+    exact, partial, inferred = [], [], []
+    observed = set(blocks)
+    for m in maps:
+        if end > m.end:
+            continue
+        lo, hi = bisect_left(m.addresses, start), bisect_left(m.addresses, end)
+        expected = m.addresses[lo:hi]
+        if expected == blocks:
+            exact.append(m)
+            continue
+        common = len(observed.intersection(expected))
+        if common > max(len(blocks), len(expected)) / 2:
+            partial.append(f"{m.prefix} {common}/{len(expected)} expected NAV blocks")
+        if len(expected) >= 32 and common == len(blocks) and common*100 >= 98*len(expected):
+            inferred.append((m, tuple(n for n in expected if n not in observed)))
+    if len(exact) == 1:
+        return PartMatch(exact[0])
+    if not exact and len(inferred) == len(partial) == 1:
+        return PartMatch(*inferred[0])
+    reasons = [f"{len(exact)} exact index matches, not assigned"]
+    if not exact and partial:
+        reasons.append("partial match only: " + ", ".join(partial))
+    return PartMatch(None, alternatives=tuple(reasons))
+
+
+def coverage_issues(mapping, parts):
+    problems = []
+    if len(parts) > (1 if mapping.menu else 9):
+        problems.append("too many parts")
+    expected = 0
+    for start, end, *_ in parts:
+        if start != expected:
+            issue = "gap" if start > expected else "overlap"
+            problems.append(f"{issue} at sector {expected}, next starts at {start}")
+        expected = max(expected, end)
+    if expected != mapping.end:
+        problems.append(f"gap from sector {expected} to {mapping.end - 1}")
+    return tuple(problems)
+
+
+def match_parts(root, evidence, problems):
+    assigned = defaultdict(list)
+    inferred = {}
+    for rel in evidence.vobs:
+        print(f"Checking {rel}", flush=True)
+        try:
+            start, end, blocks, sha = navigation(root / rel)
+        except ValueError as exc:
+            problems.append(f"{rel}: {exc}")
+            continue
+        result = match_part(evidence.maps, start, end, blocks)
+        if result.mapping is None:
+            problems.extend(f"{rel}: {reason}" for reason in result.alternatives)
+            continue
+        if result.missing_nav:
+            inferred[rel] = list(result.missing_nav)
+            print(f"Inferred {rel} from {result.mapping.prefix}: {len(blocks)}/"
+                  f"{len(blocks)+len(result.missing_nav)} NAV blocks, "
+                  f"{len(result.missing_nav)} missing, no conflicting blocks")
+        assigned[result.mapping].append((start, end, rel, sha, len(blocks)))
+    ordered = {m: sorted(assigned[m]) for m in evidence.maps}
+    return ordered, inferred, {m: coverage_issues(m, parts) for m, parts in ordered.items()}
+
+
 def audit(root, fileset=None, include_menus=False):
     """Audit all DVD files. The legacy menu argument no longer limits copies."""
     evidence = collect_evidence(root, fileset)
-    inventory, files, managers = evidence.files, evidence.vobs, evidence.managers
+    inventory, managers = evidence.files, evidence.managers
     copies, tables, maps = evidence.copies, evidence.tables, evidence.maps
     problems, changes = list(evidence.problems), list(evidence.changes)
     coverage, plan, findings = evidence.coverage.copy(), {}, []
@@ -147,45 +219,7 @@ def audit(root, fileset=None, include_menus=False):
                      problems + changes, {}, [], managers=records, warnings=warnings,
                      organization=coverage)
 
-    assigned = defaultdict(list)
-    inferred = {}
-    for rel in files:
-        print(f"Checking {rel}", flush=True)
-        try:
-            start, end, blocks, sha = navigation(root / rel)
-        except ValueError as exc:
-            problems.append(f"{rel}: {exc}")
-            continue
-        matches = []
-        partial = []
-        candidates = []
-        for m in maps:
-            if end > m.end:
-                continue
-            lo, hi = bisect_left(m.addresses, start), bisect_left(m.addresses, end)
-            expected_blocks = m.addresses[lo:hi]
-            if expected_blocks == blocks:
-                matches.append(m)
-            else:
-                common = len(set(expected_blocks).intersection(blocks))
-                if common > max(len(blocks), len(expected_blocks)) / 2:
-                    partial.append(f"{m.prefix} {common}/{len(expected_blocks)} expected NAV blocks")
-                if (len(expected_blocks) >= 32 and common == len(blocks)
-                        and common * 100 >= 98 * len(expected_blocks)):
-                    candidates.append((m, sorted(set(expected_blocks).difference(blocks))))
-        if not matches and len(candidates) == len(partial) == 1:
-            match, missing = candidates[0]
-            matches.append(match)
-            inferred[rel] = missing
-            print(f"Inferred {rel} from {match.prefix}: {len(blocks)}/{len(blocks)+len(missing)} "
-                  f"NAV blocks, {len(missing)} missing, no conflicting blocks")
-        if len(matches) != 1:
-            problems.append(f"{rel}: {len(matches)} exact index matches, not assigned")
-            if not matches and partial:
-                problems.append(f"{rel}: partial match only: " + ", ".join(partial))
-        else:
-            assigned[matches[0]].append((start, end, rel, sha, len(blocks)))
-
+    assigned, inferred, gaps = match_parts(root, evidence, problems)
     # If multiple discs' first VOBs are together, that folder alone cannot
     # establish where the sets belong. Use the separate index homes instead.
     title_starts = Counter(rel.parent for m, parts in assigned.items() if not m.menu
@@ -196,7 +230,7 @@ def audit(root, fileset=None, include_menus=False):
         source = next((p for p in pair if p.suffix.lower() == ".ifo"), pair[0])
         proposed[sha] = set_prefix(source, pair, assigned[tables[sha][-1]], title_starts, uncertain)
     profiles, resolved, placement = place_titles(
-        root, managers, copies, tables, assigned, proposed, problems)
+        root, managers, copies, tables, assigned, proposed, problems, any(gaps.values()))
     if not resolved:
         problems.extend(uncertain)
     prefixes = {}
@@ -222,24 +256,16 @@ def audit(root, fileset=None, include_menus=False):
     for m in maps:
         prefix = prefixes[m.prefix]
         label = f"{prefix} {'menu' if m.menu else 'title'}"
-        expected = 0
-        contiguous = True
-        parts = sorted(assigned[m])
-        if len(parts) > (1 if m.menu else 9):
-            problems.append(f"{label}: too many parts")
+        parts = assigned[m]
+        problems.extend(f"{label}: {reason}" for reason in gaps[m])
         for i, (start, end, rel, sha, count) in enumerate(parts, 1):
             finding = {"file": rel, "set": label, "first_sector": start,
                        "last_sector": end - 1, "nav_blocks": count, "sha256": sha.hex()}
             finding.update(match="inferred" if rel in inferred else "exact",
                            missing_nav=inferred.get(rel, []), index=m.prefix)
             findings.append(finding)
-            if start != expected:
-                issue = "gap" if start > expected else "overlap"
-                problems.append(f"{label}: {issue} at sector {expected}, next starts at {start}")
-                contiguous = False
-            if not contiguous:
+            if gaps[m]:
                 print(f"  {rel} matches {label} sectors {start}–{end-1} ({count} NAV blocks)")
-                expected = max(expected, end)
                 continue
             target = Path(f"{prefix}_{0 if m.menu else i}.VOB")
             finding["target"] = target
@@ -247,9 +273,6 @@ def audit(root, fileset=None, include_menus=False):
                 changes.append(f"{rel} -> {target}")
             print(f"  {rel} -> {target} ({count} NAV blocks matched)")
             plan[target] = (rel, sha)
-            expected = end
-        if expected != m.end:
-            problems.append(f"{label}: gap from sector {expected} to {m.end - 1}")
     records, warnings, repairs = plan_managers(
         root, managers, plan, changes, problems, profiles, exact=not inferred)
     index_repairs += repairs
