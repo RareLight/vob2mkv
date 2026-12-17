@@ -18,7 +18,7 @@ from .discovery import Collection, discover, digest
 from .fixity import check_manifest, write_manifest
 from .diagnostics import decode, describe_errors
 from .indexes import audit, offer_shared, organize
-from .remux import destination, jobs_for, preflight, remux, staging
+from .remux import destination, jobs_for, preflight, remux, staging, validate_media_job
 from .summary import console_messages, decode_totals, organization, remux_summary
 
 
@@ -213,6 +213,11 @@ def run(argv):
         preflight(destinations, args.dry_run, scratch=[(scratch, estimate)])
         before = len(notes)
         digests = [inventory(group, repair, notes) for _, group in jobs]
+        for dest, group in jobs:
+            try:
+                validate_media_job(group, args.chapters)
+            except RecoveryError as exc:
+                raise RecoveryError(f"{dest}: {exc}") from exc
         ranges = sum(len(f["ranges"]) for t in titles for f in t.sectors)
         if ranges:
             sizes = {output.with_suffix(".report.json"): ranges * 512} if args.report else {}

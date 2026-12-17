@@ -339,6 +339,28 @@ class Media(unittest.TestCase):
         (self.root / "bad|path.vob").write_bytes(self.samples[0])
         self.assertIn("delimiter", self.run_cli(status=1))
 
+    def test_pcm_reset_preview_matches_execution(self):
+        data = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=352x288:rate=25",
+            "-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "3",
+            "-c:v", "mpeg2video", "-c:a", "pcm_dvd", "-f", "vob", "-"])
+        source = self.root/"1.vob"
+        source.write_bytes(data)
+        self.run_cli("--dry-run", "--recover")
+        source.write_bytes(data * 2)
+        for options in ([], ["--force"], ["--dry-run"], ["--force", "--dry-run"]):
+            with self.subTest(options=options):
+                log = self.run_cli("--recover", "--report", *options, status=1)
+                self.assertIn("DVD PCM repacking cannot apply packet clock filters", log)
+                self.assertEqual(list(self.root.iterdir()), [source])
+        disc = self.root/"disc"
+        disc.mkdir()
+        (disc/"title.VOB").write_bytes(self.samples[0])
+        for options in ([], ["--dry-run"]):
+            log = self.run_cli("--recover", "--split-titles", *options, status=1)
+            self.assertIn("DVD PCM repacking", log)
+            self.assertFalse(list(self.root.rglob("*.mkv")))
+
     def test_internal_clock_reset(self):
         (self.root / "1.vob").write_bytes(self.samples[0] * 2)
         for flags in ((), ("--strict",)):

@@ -108,9 +108,13 @@ def playlist(titles):
             yield f"duration {title.duration:.6f}\n"
 
 
-def chapters(titles):
+def validate_chapters(titles):
     if any(not t.duration or t.duration < 0 for t in titles):
         raise RecoveryError("Cannot create chapters without title durations")
+
+
+def chapters(titles):
+    validate_chapters(titles)
     yield ";FFMETADATA1\n"
     for start, end, label in markers(titles):
         yield (f"[CHAPTER]\nTIMEBASE=1/1000000\nSTART={start}\nEND={end}\n"
@@ -126,7 +130,19 @@ def archive_codec(stream):
     return stream["codec_name"]
 
 
+def validate_media_job(titles, add_chapters):
+    """Check capabilities after inventory has established the clock plan."""
+    if add_chapters:
+        validate_chapters(titles)
+    for stream in media(titles[0].info):
+        if stream["codec_name"] == "pcm_dvd":
+            archive_codec(stream)
+            if any(t.clock_repairs for t in titles):
+                raise RecoveryError("DVD PCM repacking cannot apply packet clock filters")
+
+
 def remux(titles, output, add_chapters, notes):
+    validate_media_job(titles, add_chapters)
     # Even recovery must preserve packet identity, including flagged packets.
     cmd = ["ffmpeg", "-hide_banner", "-v", "warning", "-nostdin", "-n",
            "-fflags", "+genpts", "-protocol_whitelist", "file,pipe,concat",
@@ -142,8 +158,6 @@ def remux(titles, output, add_chapters, notes):
         if stream["codec_name"] != "pcm_dvd":
             cmd += [f"-c:{i}", "copy"]
         else:
-            if any(t.clock_repairs for t in titles):
-                raise RecoveryError("DVD PCM repacking cannot apply packet clock filters")
             cmd += [f"-c:{i}", archive_codec(stream), f"-metadata:s:{i}",
                     f"DVD_CHANNEL_LAYOUT={stream.get('channel_layout', 'unknown')}"]
     cmd += [*clock_filters(titles), "-f", "matroska", str(output)]

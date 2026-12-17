@@ -80,6 +80,10 @@ Use [clock repair](recovery.md#internal-clock-resets) for timestamp failures.
 A dry run cannot test a finished MKV. It may show an existing destination
 that would prevent a real conversion.
 
+Preview and execution both reject DVD PCM that needs packet clock filters,
+including under forced recovery. A clean PCM track can still be repacked.
+All split jobs are checked before staging any MKV.
+
 Reserve `--recover --force` for a last-resort copy. Verification still runs.
 Missing packets can invalidate later comparisons by packet number. The flag
 cannot bypass ambiguous clock repairs, an independent shift in intact video,
