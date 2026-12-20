@@ -38,6 +38,13 @@ Declining, an empty reply, end of input or an existing destination stops
 before remuxing misplaced files. Dry runs preview the proposed order using
 the original files and never prompt or copy files.
 
+With `--strict --dry-run`, a proposed rename or copy based on an exact
+match still lets the tool scan the planned order. Index warnings stop
+both strict preview and execution before any copy prompt. These include
+inferred matches, invalid title-set indexes and uncertain ownership of
+shared manager files. Review the evidence without `--strict` to see the
+proposed organization.
+
 After confirmation the app remuxes only the verified copies, including all
 their subfolders. The combined output still goes in the original collection.
 You can also select an existing `organized` folder directly as input.

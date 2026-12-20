@@ -52,15 +52,35 @@ def seconds(info, key) -> Optional[float]:
     return stamp
 
 
+# libavutil/error.h defines AVERROR_EOF and AVERROR_INVALIDDATA as FFERRTAGs.
+MEDIA_ERRORS = (-int.from_bytes(b"EOF ", "little"), -int.from_bytes(b"INDA", "little"))
+
+
 def probe(paths):
+    url = concat_url(paths)
     result = subprocess.run([
         "ffprobe", "-v", "fatal", "-protocol_whitelist", "file,concat",
         "-f", "mpeg", "-probesize", "100M", "-analyzeduration", "100M",
-        "-show_streams", "-show_format", "-of", "json", concat_url(paths)
+        "-show_streams", "-show_format", "-show_error", "-of", "json", url
     ], capture_output=True, timeout=90)
-    if result.returncode:
+    failure = f"ffprobe failed for {url} (exit {result.returncode})"
+    if result.returncode < 0:
+        raise RecoveryError(failure)
+    try:
+        info = json.loads(result.stdout)
+    except ValueError as exc:
+        raise RecoveryError(f"{failure}: invalid probe output") from exc
+    if not isinstance(info, dict):
+        raise RecoveryError(f"{failure}: invalid probe output")
+    if not result.returncode and "error" not in info and isinstance(info.get("streams"), list):
+        return info
+    error = info.get("error")
+    if not isinstance(error, dict):
+        raise RecoveryError(f"{failure}: missing probe evidence")
+    if result.returncode == 1 and error.get("code") in MEDIA_ERRORS:
+        # A fragment can still belong to the surrounding MPEG program.
         return {}
-    return json.loads(result.stdout)
+    raise RecoveryError(f"{failure}: {error.get('string', 'unknown probe error')}")
 
 
 CLOCK = ticks_to_seconds(WRAP_TICKS)  # MPEG PTS wrap period, in seconds

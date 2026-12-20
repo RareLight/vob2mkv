@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from .discovery import digest
-from .fixity import split_report_digest, write_manifest
+from .fixity import report_digest, write_manifest
 from .evidence import Rows, rows, write_json
 from .analysis import media, seconds, RecoveryError
 from .timebase import HZ, ticks_to_ms
@@ -297,10 +297,18 @@ class Timeline:
 
 
 def report_candidates(src, sha):
-    """Yield exact reports and the digest required for any ancestor report."""
+    """Use standalone siblings only when there is no accompanying manifest."""
     sibling = src.with_suffix(".report.json")
     if not sibling.is_symlink() and sibling.is_file():
-        yield sibling, None
+        manifest = src.with_suffix(".sha256")
+        expected = None
+        if manifest.is_symlink() or (manifest.exists() and not manifest.is_file()):
+            raise ValueError(f"cannot verify sibling manifest: {manifest.name}")
+        if manifest.is_file():
+            expected = report_digest(manifest, src, sha, sibling)
+            if not expected:
+                raise ValueError(f"incomplete sibling manifest: {manifest.name}")
+        yield sibling, expected
     match = re.fullmatch(r"(.+)\.title-(0[1-9]|[1-9][0-9]+)\.mkv", src.name)
     if not match:
         return
@@ -313,7 +321,7 @@ def report_candidates(src, sha):
         manifest = folder / (base + ".sha256")
         expected = None
         if not manifest.is_symlink() and manifest.is_file():
-            expected = split_report_digest(manifest, src, sha, report)
+            expected = report_digest(manifest, src, sha, report)
         if expected is not None:
             if expected:
                 if report.is_symlink() or not report.is_file():
@@ -333,6 +341,8 @@ def inherit_timeline(src, sha, result):
         for report, expected in report_candidates(src, sha):
             events = read_history(report, expected, src, sha)
             if events is None:
+                if expected:
+                    raise ValueError(f"no matching output in {report.name}")
                 continue
             if selected is None:
                 selected, history = report, events

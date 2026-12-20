@@ -7,11 +7,64 @@ import sys
 import tempfile
 import unittest
 from array import array
+from unittest.mock import patch
 
+from dvd_remux import playback
+from dvd_remux.analysis import RecoveryError
 from dvd_remux.playback import detect, FRAME, RATE
 
 
 class SelectiveAudio(unittest.TestCase):
+    def pcm_archive(self, root, rate, seconds):
+        src = root / "source.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        f"color=size=160x120:rate=25:duration={seconds}",
+                        "-f", "lavfi", "-i", f"sine=sample_rate={rate}:duration={seconds}",
+                        "-c:v", "mpeg2video", "-c:a", "pcm_s16le", str(src)], check=True)
+        return src
+
+    def test_flac_frame_rounding(self):
+        for rate in (48000, 96000):
+            with self.subTest(rate=rate), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                src = self.pcm_archive(root, rate, 2)
+                result = playback.convert(src, root / "listen.mkv", 24)
+                self.assertEqual(result["sample_count"], 2 * rate)
+
+    def test_flac_drift_with_unchanged_samples_and_endpoints(self):
+        encode = playback.encode_audio
+
+        def packets(path):
+            data = subprocess.check_output([
+                "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                "packet=pts,duration", "-of", "csv=p=0", str(path)], text=True)
+            return [tuple(map(int, line.split(","))) for line in data.splitlines()]
+
+        def retime(src, dst, *args):
+            sound = encode(src, dst, *args)
+            original = packets(dst)
+            # Allow for different FLAC block sizes across FFmpeg versions.
+            # Each step differs by only 1 ms from the reported packet duration.
+            step = original[0][1]
+            last = original[-1][0]
+            n = len(original) - 1
+            ramp = rf"min({step+1}*N\,{last}-{step-1}*({n}-N))"
+            shifted = dst.with_name("shifted.mkv")
+            subprocess.run(["ffmpeg", "-v", "error", "-copyts", "-i", str(dst),
+                            "-map", "0", "-c", "copy", "-bsf:a",
+                            f"setts=pts={ramp}:dts={ramp}", str(shifted)], check=True)
+            actual = packets(shifted)
+            self.assertEqual((actual[0], actual[-1]), (original[0], original[-1]))
+            self.assertGreater(max(a[0]-b[0] for a,b in zip(actual, original)), 80)
+            shifted.replace(dst)
+            return sound
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(playback, "encode_audio", retime):
+            root = Path(tmp)
+            src = self.pcm_archive(root, 48000, 20)
+            with self.assertRaisesRegex(RecoveryError, "audio timing mismatch"):
+                playback.convert(src, root / "listen.mkv", 24)
+
     def test_recovered_frame_boundary_clicks_are_smoothed_without_muting(self):
         from dvd_remux.playback import prepare
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,7 +139,6 @@ class SelectiveAudio(unittest.TestCase):
 
     def test_audio_alignment_contract(self):
         from dvd_remux.audio_repair import align_frames
-        from dvd_remux.analysis import RecoveryError
         for rate in (48000, 96000):
             ms = rate//1000
             frames = {0: (0, ms//2), ms//2: (2*ms, ms//2)}

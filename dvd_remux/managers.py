@@ -232,6 +232,7 @@ def decide_managers(root, groups, profiles, title_sources, exact, changed):
                 and all(matches[p] and profiles[p][1].programs for p in homes)
                 and shared_manager_compatible(root, groups[folder], menu, homes, title_sources)):
             record["shared_candidates"] = homes
+            warnings.append(f"{folder}: original ownership of shared VIDEO_TS files is unknown")
         else:
             warnings.append(f"{folder}: VIDEO_TS files unassigned, preserving their original location")
     return ManagerDecision(records, warnings, problems, changes, actions, repairs)

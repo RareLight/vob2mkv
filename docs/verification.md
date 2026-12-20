@@ -171,8 +171,13 @@ still appears during `--dry-run`.
   join gaps in milliseconds. Review events flag a 20 ms source clock step
   or 80 ms of cumulative timing discrepancy or track offset. These are
   review thresholds. They cannot establish perceptual lip sync.
-- Playback reports inherit a matching archive timeline once. Keep sibling
-  reports beside the MKV. For split titles keep the collection report and
+- Playback reports inherit a matching archive timeline once. Keep the
+  report beside the MKV. When a same-name `.sha256` manifest is present,
+  both playback tools require a unique matching checksum for the MKV
+  and the report. Missing entries, duplicates or a checksum mismatch
+  produce a warning and leave only local edits. Without a manifest, a
+  standalone sibling report can still match by the MKV's checksum.
+  For split titles keep the collection report and
   manifest together above the original disc folders. An ancestor manifest
   must identify both the relative MKV and report by checksum. Each new
   archive output records its `relative_path` from the manifest directory.

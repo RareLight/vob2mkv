@@ -10,6 +10,15 @@ from dvd_remux.analysis import RecoveryError
 
 
 class Policy(unittest.TestCase):
+    def test_probe_requires_positive_evidence_of_invalid_media(self):
+        from dvd_remux.analysis import probe
+        for data in (b'{"error":{"code":-5,"string":"Input/output error"}}',
+                     b'{}', b'{"error":', b''):
+            result = subprocess.CompletedProcess([], 1, data, b"")
+            with self.subTest(data=data), patch("subprocess.run", return_value=result), \
+                    self.assertRaisesRegex(RecoveryError, "ffprobe.*part.vob"):
+                probe([Path("part.vob")])
+
     def test_findings_render_consistently(self):
         events = diagnostics.locations(["packet|2|1", "[error] CRC mismatch",
                                         "[error] CRC mismatch", "frame", "[error] failure"],

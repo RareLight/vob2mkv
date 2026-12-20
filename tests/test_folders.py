@@ -79,6 +79,45 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(result.status,"unresolved")
         self.assertFalse(result.plan)
 
+    def test_strict_preview_scans_exact_rename_without_writing(self):
+        from dvd_remux.dvd_reader import PCI
+        data = bytearray(subprocess.check_output([
+            "ffmpeg", "-v", "fatal", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=3",
+            "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=3",
+            "-c:a", "ac3", "-c:v", "mpeg2video", "-f", "dvd", "-"]))
+        nav = []
+        for pos in range(0, len(data), SIZE):
+            if data[pos+38:pos+45] == PCI:
+                nav.append(pos // SIZE)
+                for offset in (45, 1035):
+                    struct.pack_into(">I", data, pos+offset, pos // SIZE)
+        (self.root / "renamed.VOB").write_bytes(data)
+        for ext in ("IFO", "BUP"):
+            (self.root / f"VTS_01_0.{ext}").write_bytes(index(len(data)//SIZE, nav))
+        files = set(self.root.iterdir())
+        cmd = [str(CLI), str(self.root), "--strict"]
+        preview = subprocess.run(cmd + ["--dry-run"], input="", capture_output=True, text=True)
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        self.assertIn("organized/VTS_01_1.VOB (from renamed.VOB)", preview.stdout)
+        self.assertIn("0 warning entries", preview.stdout)
+        self.assertNotIn("(Y)es", preview.stdout)
+        refused = subprocess.run(cmd, input="no\n", check=True, capture_output=True, text=True)
+        self.assertIn("(Y)es", refused.stdout)
+        self.assertEqual(set(self.root.iterdir()), files)
+
+    def test_strict_inferred_match_stops_even_with_a_rename(self):
+        nav = list(range(0, 120, 2))
+        for ext in ("IFO", "BUP"):
+            (self.root / f"VTS_01_0.{ext}").write_bytes(index(120, nav))
+        (self.root / "renamed.VOB").write_bytes(part(0, 120, nav[1:]))
+        for options in (["--dry-run"], []):
+            result = subprocess.run([str(CLI), str(self.root), "--strict", *options],
+                                    input="yes\n", capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Warning: renamed.VOB: inferred index match", result.stderr)
+            self.assertNotIn("(Y)es", result.stdout)
+            self.assertFalse((self.root / "organized").exists())
+
     def test_reconstruct_and_reject_conflicts(self):
         original = [pack(n) for n in range(48)]
         paths = [self.root/f"disc {i}.vob" for i in range(3)]
@@ -423,6 +462,50 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(recover(["other"]), [])
         self.assertEqual(recover(["other", "disc"], verified=False), [])
         self.assertEqual(recover(["other"], verified=False), [])
+
+    def test_sibling_manifest_must_identify_both_files(self):
+        from dvd_remux.discovery import digest
+        from dvd_remux.review import inherit_timeline
+        src = self.root / "show.mkv"
+        src.write_bytes(b"recording")
+        sha = digest(src, False).hex()
+        report = src.with_suffix(".report.json")
+        archive, local = dict(seconds=1), dict(seconds=2)
+        report.write_text(json.dumps(dict(sha256=sha, timeline=[archive])))
+        manifest = src.with_suffix(".sha256")
+        media = f"{sha}  {src.name}\n"
+        history = f"{digest(report, False).hex()}  {report.name}\n"
+
+        def inherited():
+            result = {"timeline": [local]}
+            inherit_timeline(src, sha, result)
+            return result["timeline"]
+
+        self.assertEqual(inherited(), [archive, local])
+        manifest.write_text(media + history)
+        self.assertEqual(inherited(), [archive, local])
+        for data in (media, history, media + history * 2, media * 2 + history,
+                     media.replace(sha, "0"*64) + history, "malformed"):
+            with self.subTest(manifest=data):
+                manifest.write_text(data)
+                self.assertEqual(inherited(), [local])
+
+    def test_edited_archive_report_is_excluded_from_listening_copy(self):
+        self.create()
+        subprocess.run([str(CLI), str(self.root), "--report"], check=True, capture_output=True)
+        report = self.root / "output.report.json"
+        data = json.loads(report.read_text())
+        data["outputs"][0]["timeline"].append(dict(kind="fabricated", seconds=1))
+        report.write_text(json.dumps(data))
+        with self.assertRaises(RecoveryError):
+            check_manifest(self.root / "output.sha256")
+        proc = subprocess.run([sys.executable, "-m", "dvd_remux.playback",
+                               str(self.root / "output.mkv")], check=True, capture_output=True, text=True)
+        self.assertIn("report checksum mismatch", proc.stdout)
+        result = json.loads((self.root / "output.playback.report.json").read_text())
+        self.assertNotIn("source_report", result)
+        self.assertEqual(len(result["timeline"]), result["local_edit_count"])
+        check_manifest(self.root / "output.playback.sha256")
 
     def test_report_candidates_and_conflicts(self):
         import hashlib

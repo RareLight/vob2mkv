@@ -30,7 +30,11 @@ MPEG Layer II/III and 16/24-bit PCM, at 48 or 96 kHz with up to eight channels
 and a known speaker layout for surround. Ambiguous packet alignment stops
 conversion. Subtitle tracks are copied. The tool checks video packet hashes
 and timestamps, the decoded FLAC against the prepared PCM, and the audio
-start, packet continuity and end time. For linear PCM, it keeps the samples
+start, continuity and end time. Each FLAC frame must start within 1 ms
+of both the previous frame's end and the position calculated from the
+first audio timestamp and all preceding decoded samples. This catches
+temporary drift even when the final timestamp is correct.
+For linear PCM, it keeps the samples
 continuous when decoded timestamps stay within 2 ms of the cumulative sample
 count. It can crossfade brief overlapping PCM packets.
 

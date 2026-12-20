@@ -43,6 +43,10 @@ a vertical bar, carriage return or newline cannot be used for VOB concatenation.
 | `--force` | With `--recover` only, accept reported packet count, hash or timing mismatches. The affected output is marked damaged. |
 | `--help` | Show the built-in command reference. |
 
+Recovery can skip an unrecognizable file after checking for MPEG packs
+and streams. An interrupted probe, an I/O error reported by FFprobe or
+an unexplained probe failure stops the run even with `--recover --force`.
+
 ## Join a multi-disc recording
 
 For a recording arranged as `Show/Disc 1/VIDEO_TS` and

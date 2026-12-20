@@ -66,7 +66,6 @@ class Evidence:
     vobs: tuple
     managers: dict
     problems: tuple
-    changes: tuple
     coverage: dict
 
 
@@ -97,7 +96,6 @@ def collect_evidence(root, fileset=None):
 
     problems, maps = [], []
     invalid, digests = {}, {}
-    changes = []
     # An IFO and its BUP may be in different folders. Keep the map keyed
     # by its source until NAV matches establish a destination for the set.
     copies = defaultdict(list)
@@ -110,7 +108,6 @@ def collect_evidence(root, fileset=None):
                 entries, sha = read_maps(root / rel, rel)
             except ValueError as exc:
                 invalid[rel] = str(exc)
-                changes.append(f"Invalid {rel} ({exc})")
                 continue
             digests[rel] = sha
             valid.add(sha)
@@ -130,7 +127,7 @@ def collect_evidence(root, fileset=None):
             problems.append("Conflicting indexes without matching backups: "
                             + ", ".join(map(str, indexes[stem])))
     return Evidence(frozenset(inventory), digests, invalid, copies, tables,
-                    tuple(maps), tuple(files), managers, tuple(problems), tuple(changes), coverage)
+                    tuple(maps), tuple(files), managers, tuple(problems), coverage)
 
 
 @dataclass(frozen=True)
@@ -243,17 +240,18 @@ def audit(root, fileset=None, include_menus=False):
     evidence = collect_evidence(root, fileset)
     inventory, managers = evidence.files, evidence.managers
     copies, tables, maps = evidence.copies, evidence.tables, evidence.maps
-    problems, changes = list(evidence.problems), list(evidence.changes)
+    problems, changes = list(evidence.problems), []
+    invalid = [f"Invalid {rel} ({reason})" for rel, reason in evidence.invalid.items()]
     coverage, plan, findings = evidence.coverage.copy(), {}, []
     if not maps:
-        decision = decide_managers(root, managers, {}, {}, False, bool(changes))
+        decision = decide_managers(root, managers, {}, {}, False, False)
         records, warnings = decision.records, decision.warnings
         problems.extend(decision.problems)
         status = "unresolved" if problems else "unavailable"
         if not copies and not evidence.invalid:
             problems.append("No title-set IFO or BUP files")
         return Audit(status,
-                     problems + changes, {}, [], managers=records, warnings=warnings,
+                     problems + invalid, {}, [], managers=records, warnings=warnings + invalid,
                      organization=coverage, blockers=problems if status == "unresolved" else [])
 
     assigned, inferred, gaps = match_parts(root, evidence, problems)
@@ -334,8 +332,8 @@ def audit(root, fileset=None, include_menus=False):
     if problems:
         for record in records:
             record.pop("shared_candidates", None)
-        return Audit("unresolved", problems + changes, {}, findings,
-                     managers=records, warnings=warnings, organization=coverage, title_placement=placement,
+        return Audit("unresolved", problems + invalid + changes, {}, findings,
+                     managers=records, warnings=warnings + invalid, organization=coverage, title_placement=placement,
                      blockers=problems)
 
     # Keep the displaced bytes of a damaged index outside DVD discovery.
@@ -347,10 +345,13 @@ def audit(root, fileset=None, include_menus=False):
         plan[target] = rel, digest(root/rel, False)
         changes.append(f"Preserve damaged {rel} as {target}")
     update_coverage(coverage, plan)
-    evidence = [f"{rel}: inferred index match, {len(gaps)} missing NAV blocks"
-                for rel, gaps in inferred.items()]
+    uncertain_matches = [f"{rel}: inferred index match, {len(gaps)} missing NAV blocks"
+                         for rel, gaps in inferred.items()]
     status = "misplaced" if changes else ("inferred" if inferred else "passed")
-    return Audit(status, changes + evidence, plan, findings, index_repairs, records, warnings, coverage, placement)
+    # Keep the combined issues list for reports. Proposed operations alone
+    # must never trigger strict mode, even before the user confirms them.
+    return Audit(status, invalid + changes + uncertain_matches, plan, findings, index_repairs,
+                 records, warnings + invalid + uncertain_matches, coverage, placement)
 
 
 def organize(root, plan, original=None):
