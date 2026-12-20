@@ -87,6 +87,54 @@ def inspect_errors(path, info):
     return errors
 
 
+SCAN_FAILURES = (b"error opening", b"not found", b"no space left", b"input/output error",
+                 b"permission denied", b"unknown decoder", b"unrecognized option")
+MEDIA_DAMAGE = (b"error while decoding", b"error decoding", b"corrupt decoded frame",
+                b"error processing packet in decoder", b"error submitting packet to decoder",
+                b"invalid data found when processing input", b"crc mismatch")
+BAD_TIMING = (b"non monoton", b"non-monoton")
+
+
+def diagnostic_excerpt(data, detail, markers):
+    """Limit displayed text around the matching diagnostic, even late in a log."""
+    for marker in markers:
+        pos = detail.find(marker)
+        if pos >= 0:
+            start = max(0, pos - 512)
+            return data[start:start+2048].decode(errors="replace").strip()
+    return None
+
+
+def decode_error(log, returncode):
+    """A scan failure anywhere in the log takes precedence over media damage."""
+    # Preserve matches across reads, even for a diagnostic without line breaks.
+    overlap = max(map(len, SCAN_FAILURES + MEDIA_DAMAGE + BAD_TIMING)) - 1
+    tail = b""
+    first = ""
+    damage = timing = None
+    log.seek(0)
+    for block in iter(lambda: log.read(65536), b""):
+        data = tail + block
+        detail = data.lower()
+        tail = data[-overlap:]
+        if not first:
+            first = block.lstrip()[:2048].decode(errors="replace").strip()
+        failure = diagnostic_excerpt(data, detail, SCAN_FAILURES)
+        if failure:
+            raise RecoveryError(f"Decode check failed (exit {returncode}): {failure}")
+        damage = damage or diagnostic_excerpt(data, detail, MEDIA_DAMAGE)
+        timing = timing or diagnostic_excerpt(data, detail, BAD_TIMING)
+    if returncode < 0:
+        raise RecoveryError(f"Decode check failed (exit {returncode}): {first}")
+    if damage:
+        return damage
+    if timing:
+        raise RecoveryError(f"Unverified decoder output timestamps: {timing}")
+    if returncode or first:
+        raise RecoveryError(f"Unconfirmed decode failure (exit {returncode}): {first}")
+    return None
+
+
 def decode(path, info):
     """Keep strict verification. Only damaged outputs need a diagnostic pass."""
     # Using the nominal frame rate as the null encoder's time base can
@@ -100,31 +148,15 @@ def decode(path, info):
            "-i", str(path), "-map", "0:v", "-map", "0:a?", *timing, "-f", "null", "-"]
     with tempfile.TemporaryFile() as log:
         result = subprocess.run(cmd, stderr=log, timeout=7200)
-        log.seek(0)
-        error = log.read(2048).decode(errors="replace").strip()
-    if not result.returncode and not error:
+        error = decode_error(log, result.returncode)
+    if error is None:
         return []
-    detail = error.lower()
-    if result.returncode < 0 or any(x in detail for x in (
-            "error opening", "not found", "no space left", "input/output error",
-            "permission denied", "unknown decoder", "unrecognized option")):
-        raise RecoveryError(f"Decode check failed (exit {result.returncode}): {error}")
-    # A separate probe may find genuine damage even when this required
-    # scan failed to start. Classify the scan itself before using any events.
-    damage = any(x in detail for x in (
-        "error while decoding", "error decoding", "corrupt decoded frame",
-        "error processing packet in decoder", "error submitting packet to decoder",
-        "invalid data found when processing input", "crc mismatch"))
-    if not damage and ("non monoton" in detail or "non-monoton" in detail):
-        raise RecoveryError(f"Unverified decoder output timestamps: {error}")
-    if not damage:
-        raise RecoveryError(f"Unconfirmed decode failure (exit {result.returncode}): {error}")
     print(f"Scanning {path.name} for playback locations of decode errors", flush=True)
     events = inspect_errors(path, info)
     if not events:
         events.append({"stream_index": None, "type": "unknown", "codec": None, "category": "decoder",
                        "seconds": None, "timestamp": None,
-                       "messages": [error or f"FFmpeg exit {result.returncode}"]})
+                       "messages": [error]})
     return events
 
 

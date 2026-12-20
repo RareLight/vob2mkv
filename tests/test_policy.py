@@ -44,6 +44,29 @@ class Policy(unittest.TestCase):
                         self.assertRaises(RecoveryError):
                     diagnostics.decode(Path("bad.mkv"), {"streams": []})
 
+    def test_fatal_scan_error_anywhere_in_long_damage_log(self):
+        damage = b"[ac3] frame CRC mismatch\n" * 3000
+        failure = b"Decoder (codec ac3) not found for input stream #0:2\n"
+        for offset in (0, 65536 - failure.index(b"not found") - 3, len(damage)):
+            def fail(*args, **kwargs):
+                kwargs["stderr"].write(damage[:offset] + failure + damage[offset:])
+                return subprocess.CompletedProcess([], 1)
+            with self.subTest(offset=offset), patch("subprocess.run", side_effect=fail), \
+                    patch.object(diagnostics, "inspect_errors") as inspect:
+                with self.assertRaisesRegex(RecoveryError, "not found") as caught:
+                    diagnostics.decode(Path("bad.mkv"), {"streams": []})
+                inspect.assert_not_called()
+                self.assertLess(len(str(caught.exception)), 4096)
+
+    def test_damage_after_long_log_prefix_is_still_located(self):
+        def fail(*args, **kwargs):
+            kwargs["stderr"].write(b"decoder context\n" * 5000 + b"CRC mismatch\n")
+            return subprocess.CompletedProcess([], 1)
+        events = [{"category": "audio_crc"}]
+        with patch("subprocess.run", side_effect=fail), \
+                patch.object(diagnostics, "inspect_errors", return_value=events):
+            self.assertEqual(diagnostics.decode(Path("bad.mkv"), {"streams": []}), events)
+
     def test_mode_matrix(self):
         from dvd_remux.findings import Finding, decide
         advisory = Finding("source_drift", "review")

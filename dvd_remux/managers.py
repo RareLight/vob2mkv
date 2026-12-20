@@ -197,11 +197,8 @@ def decide_managers(root, groups, profiles, title_sources, exact, changed):
                 continue
             if profiles and home not in profiles:
                 loose.append((record, slots, menu, matches, len(valid)))
-        else:
-            if profiles and folder not in profiles and (changed or changes) and set(files) == {"VOB"}:
-                raise RecoveryError(f"Cannot place manager {files['VOB']} unambiguously")
-            if profiles or invalid:
-                warnings.append(f"{folder}: no readable manager index, preserving surviving files in place")
+        elif profiles or invalid:
+            warnings.append(f"{folder}: no readable manager index, preserving surviving files in place")
         record["destination"] = home
         if not profiles:
             continue
@@ -219,6 +216,11 @@ def decide_managers(root, groups, profiles, title_sources, exact, changed):
             else:
                 continue
             actions.append((target, files[source_ext], hashes[source_ext]))
+    # A later manager repair can trigger organization of the entire collection.
+    if profiles and (changed or changes):
+        for folder, files in groups.items():
+            if folder not in profiles and set(files) == {"VOB"}:
+                raise RecoveryError(f"Cannot place manager {files['VOB']} unambiguously")
     by_folder = {r["folder"]: r for r in records}
     for record, slots, menu, matches, valid_count in loose:
         folder = record["folder"]

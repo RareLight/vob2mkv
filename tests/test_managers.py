@@ -186,6 +186,22 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(result.index_repairs, 0)
         self.assertEqual(result.plan[Path("VIDEO_TS.BUP")][0], Path("extras/video_ts.bup"))
 
+    def test_loose_menu_blocks_manager_rebuild_in_either_folder_order(self):
+        disc = self.root/"M"
+        self.disc(disc, menu=False, misnamed=False)
+        backup = disc/"VIDEO_TS.BUP"
+        backup.unlink()
+        loose = self.root/"A"
+        loose.mkdir()
+        (loose/"VIDEO_TS.VOB").write_bytes(self.video)
+        for name in ("A", "Z"):
+            if loose.name != name:
+                loose = loose.rename(self.root/name)
+            with self.subTest(name=name), self.assertRaisesRegex(RecoveryError, "unambiguously"):
+                audit(self.root)
+        backup.write_bytes(manager(2))
+        self.assertEqual(audit(self.root).status, "passed")
+
     def test_manager_only_cannot_certify_a_disc(self):
         (self.root/"VIDEO_TS.IFO").write_bytes(manager(2))
         result = audit(self.root)

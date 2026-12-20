@@ -67,6 +67,7 @@ stream parameters within a continuous title stop conversion.
 The scanner accounts for the MPEG timestamp rollover and rechecks each group.
 
 Joining requires compatible stream IDs, order, timing and media parameters.
+DVD PCM tracks must have the same source bit depth across titles.
 If the layouts differ, use `--split-titles` or let `--recover` split automatically.
 The console identifies the first difference. FFmpeg matches streams by
 position when joining, so DVD navigation data in a different position can

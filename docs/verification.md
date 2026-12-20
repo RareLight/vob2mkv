@@ -107,9 +107,10 @@ time base. A CRC failure marks the output damaged even if the packet
 hashes match. The diagnostic category distinguishes audio CRC failures
 from other decoder errors. This check cannot detect every audible glitch.
 When FFmpeg reports media damage, the app runs a second pass to locate
-errors throughout the MKV. An unavailable decoder or an unclassified scan
-failure stops publication even under `--recover --force`. A warning about
-a damaged frame might read
+errors throughout the MKV. The tool checks the full FFmpeg log for scan
+failures, even when it displays only an excerpt. An unavailable decoder or
+an unclassified scan failure stops publication even under `--recover --force`.
+A warning about a damaged frame might read
 
 ```text
 Warning: output.mkv: decode error near 00:07:11.998 (video stream 0, mpeg2video): end mismatch ...

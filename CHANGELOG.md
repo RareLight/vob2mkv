@@ -11,6 +11,12 @@
 
 ### Corrections
 
+- Check the full decoder log so earlier media damage cannot hide a later
+  fatal scan error during recovery.
+- Block reorganization consistently when a loose manager menu and a
+  proposed repair occur in different folders, regardless of folder order.
+- Detect DVD PCM bit depth changes before remuxing. Recovery splits titles
+  of different precision in either order.
 - Resolve independent discs before mixed title assignments. Allow separate
   consent for nested shared managers while checking the full collection.
 - Measure simultaneous A/V changes together and reject unsupported DVD

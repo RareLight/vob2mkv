@@ -109,8 +109,9 @@ provides a map. Very short manager menus can have a single navigation pack.
   `organized/.originals/<original relative path>`. Keep this hidden directory
   when moving the archive. Missing menu footage cannot be recreated.
 - Conflicting usable indexes, inconsistent menu maps or competing targets
-  prevent organization. A loose menu with no identifiable disc can also
-  stop the operation. Review the source layout before proceeding.
+  prevent organization. A loose `VIDEO_TS.VOB` with no manager index or
+  title set in its folder blocks reorganization when the audit proposes
+  changes anywhere in the collection. Review the source layout before proceeding.
 
 ### Shared managers
 

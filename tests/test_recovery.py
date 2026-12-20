@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from dvd_remux.analysis import analyze, boundary, CLOCK
 from dvd_remux.discovery import discover
@@ -83,6 +84,22 @@ class Planning(unittest.TestCase):
         self.assertEqual(boundary(1, 50, 1), "clock reset")
         self.assertIn("discontinuity", boundary(1, 50, 1.01))
         self.assertIn("discontinuity", boundary(1, 50, 75))
+
+    def test_pcm_precision_within_continuous_title(self):
+        from dvd_remux.analysis import RecoveryError
+
+        def info(start, depth):
+            return {"format": {"start_time": start, "duration": 1}, "streams": [
+                dict(codec_type="video", codec_name="mpeg2video", id="0x1e0"),
+                dict(codec_type="audio", codec_name="pcm_dvd", id="0xa0",
+                     bits_per_raw_sample=depth)]}
+
+        paths = [Path("1.vob"), Path("2.vob")]
+        with patch("dvd_remux.analysis.probe", side_effect=[info(0, 16), info(1, 24)]):
+            with self.assertRaisesRegex(RecoveryError, "incompatible stream 0xa0 within title"):
+                analyze(paths, [], recover=True)
+        with patch("dvd_remux.analysis.probe", side_effect=[info(0, 16), info(1, 16), info(0, 16)]):
+            self.assertEqual([title.paths for title in analyze(paths, [])], [paths])
 
 
 class Media(unittest.TestCase):
@@ -344,6 +361,33 @@ class Media(unittest.TestCase):
     def test_concat_control_characters(self):
         (self.root / "bad|path.vob").write_bytes(self.samples[0])
         self.assertIn("delimiter", self.run_cli(status=1))
+
+    def test_mixed_pcm_precision_splits_in_either_order(self):
+        samples = {}
+        for depth, fmt in ((16, "s16"), (24, "s32")):
+            samples[depth] = subprocess.check_output([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25",
+                "-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "2", "-ac", "2",
+                "-c:v", "mpeg2video", "-c:a", "pcm_dvd", "-sample_fmt", fmt, "-f", "vob", "-"])
+        for depths in ((16, 24), (24, 16)):
+            with self.subTest(depths=depths):
+                root = self.root/str(depths[0])
+                for i, depth in enumerate(depths, 1):
+                    disc = root/f"Disc {i}"
+                    disc.mkdir(parents=True)
+                    (disc/"1.vob").write_bytes(samples[depth])
+                preview = self.run_cli(str(root), "--recover", "--dry-run")
+                self.assertIn("2 MKV files", preview)
+                self.assertIn("DVD PCM bit depth", preview)
+                self.assertIn("--split-titles", self.run_cli(str(root), status=1))
+                self.assertFalse(list(root.rglob("*.mkv")))
+                self.run_cli(str(root), "--recover", "--report")
+                report = json.loads((root/"output.report.json").read_text())
+                self.assertEqual(len(report["outputs"]), 2)
+                for output, depth in zip(report["outputs"], depths):
+                    self.assertEqual(output["checks"]["pcm_samples"], "passed")
+                    audio = probe(output["path"])["streams"][1]
+                    self.assertEqual(audio["codec_name"], f"pcm_s{depth}be")
 
     def test_pcm_reset_preview_matches_execution(self):
         data = subprocess.check_output([

@@ -77,6 +77,14 @@ def signature(stream):
     return tuple(stream.get(k) for k in PARAMETERS)
 
 
+def source_parameters(stream):
+    # DVD PCM precision selects the archive codec. Repacked PCM may report
+    # a different storage depth, so this applies only to source comparisons.
+    if stream.get("codec_name") == "pcm_dvd":
+        return (*PARAMETERS, "bits_per_raw_sample")
+    return PARAMETERS
+
+
 def layout_difference(first, other):
     """The concat demuxer matches by position, including discarded NAV data."""
     left, right = first.get("streams", []), other.get("streams", [])
@@ -88,9 +96,10 @@ def layout_difference(first, other):
                              else s["codec_type"] for s in streams)
         return f"stream order differs ({order(left)} versus {order(right)})"
     for i, (a, b) in enumerate(zip(left, right), 1):
-        for key in ("id", "time_base", "r_frame_rate", *PARAMETERS):
+        for key in ("id", "time_base", "r_frame_rate", *source_parameters(a)):
             if a.get(key) != b.get(key):
-                return (f"stream {i} {key.replace('_', ' ')} differs "
+                label = "DVD PCM bit depth" if key == "bits_per_raw_sample" else key.replace("_", " ")
+                return (f"stream {i} {label} differs "
                         f"({a.get(key)} versus {b.get(key)})")
     return None
 
@@ -140,7 +149,7 @@ def analyze(paths, notes, recover=False, root=None, planned=None):
             for key in current.keys() & known.keys():
                 prior, new = known[key], current[key]
                 if any(prior.get(k) and new.get(k) and prior[k] != new[k]
-                       for k in PARAMETERS):
+                       for k in source_parameters(prior)):
                     raise RecoveryError(f"{label}: incompatible stream {key} within title")
         if start is None:
             notes.append(f"{label}: no independent timestamp, testing as a fragment")
