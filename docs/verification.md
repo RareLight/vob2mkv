@@ -244,7 +244,14 @@ output and system temporary volumes.
 The tool checks DVD folder membership, file identity, size and modification
 times at audit and before publishing. Approved organized copies are checked
 separately. It also checks manifest coverage. Publication uses staging
-with hard links that refuse to overwrite existing paths. Ordinary failures
-and interrupts clean staged files. An organized folder you already approved
-can remain even if the remux fails. A hard kill, power loss or storage failure
-may leave temporary files or some outputs. Inspect those files before retrying.
+with hard links that refuse to overwrite existing paths. This requires
+hard-link support on the volume containing `organized/` as well as the MKV
+destination. The organizer links verified temporary copies, leaving the
+original files independent.
+
+If organization fails, cleanup removes unchanged copies from this run and
+the empty directories it created. Inspect `organized/` after an incomplete
+cleanup warning. Other files may have appeared or changed during the copy.
+A completed organized folder survives a later remux failure. A hard kill,
+power loss or storage failure may leave temporary files or some outputs.
+Inspect those files before retrying.

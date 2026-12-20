@@ -1,11 +1,13 @@
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from dvd_remux.analysis import RecoveryError, analyze
 from dvd_remux.authored import parse as parse_index, dvd_seconds
@@ -155,6 +157,65 @@ class FolderTests(unittest.TestCase):
             list(choose(cells,3))
         with self.assertRaises(ValueError):
             extents(chain,1,(0,2,4,6),lambda *_:ZERO)
+
+    def test_interleaved_units_must_belong_to_the_angle_block(self):
+        data = program_index()
+        pgc = 4*SIZE + 16
+        for i, mode in enumerate((1, 3)):
+            pos = pgc + 238 + i*24
+            data[pos] = (mode << 6) | 0x14
+            struct.pack_into(">I", data, pos+8, 3*i)
+            struct.pack_into(">I", data, pos+20, 11)
+            struct.pack_into(">HBB", data, pgc+286+4*i, 1, 0, i+1)
+        for ext in ("IFO", "BUP"):
+            (self.root/f"VTS_01_0.{ext}").write_bytes(data)
+        video = part(0, 12, [0,3,6,9])
+        for i in range(4):
+            struct.pack_into(">I", video, i*3*SIZE+0x40f, 2)
+            struct.pack_into(">HBB", video, i*3*SIZE+0x41f, 1, 0, 1+i%2)
+        path = self.root/"VTS_01_1.VOB"
+        cmd = [sys.executable, "-m", "dvd_remux.program", str(self.root), "--pgc", "1"]
+        folder = self.root/".program-1-angle-1"
+        for vob, cell in ((0,0), (1,3), (2,1)):
+            struct.pack_into(">HBB", video, 6*SIZE+0x41f, vob, 0, cell)
+            path.write_bytes(video)
+            for flags in (["--dry-run"], []):
+                result = subprocess.run(cmd+flags, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("sector 6", result.stderr)
+                self.assertFalse(folder.exists())
+        struct.pack_into(">HBB", video, 6*SIZE+0x41f, 1, 0, 1)
+        path.write_bytes(video)
+        subprocess.run(cmd, check=True, capture_output=True)
+        self.assertEqual((folder/"program.VOB").read_bytes(), video[:3*SIZE]+video[6*SIZE:9*SIZE])
+
+    def test_program_uses_audited_index_and_rechecks_inventory(self):
+        from dvd_remux import program
+        data = program_index()
+        for ext in ("IFO","BUP"):
+            (self.root/f"VTS_01_0.{ext}").write_bytes(data)
+        (self.root/"VTS_01_1.VOB").write_bytes(part(0,12,[0,3,6,9]))
+        index = self.root/"VTS_01_0.IFO"
+        folder = self.root/".program-1-angle-1"
+        changed = bytearray(data)
+        pos = 4*SIZE+16+238
+        changed[pos:pos+48] = data[pos+24:pos+48]+data[pos:pos+24]
+        for stage in ("audit", "write_manifest"):
+            original = getattr(program, stage)
+            def mutate(*args, **kwargs):
+                result = original(*args, **kwargs)
+                before = index.stat()
+                index.write_bytes(changed)
+                if stage == "audit":
+                    # The audited digest must protect even a same-size edit
+                    # with the original modification time.
+                    os.utime(index, ns=(before.st_atime_ns, before.st_mtime_ns))
+                return result
+            index.write_bytes(data)
+            with self.subTest(stage=stage), patch.object(program, stage, mutate):
+                with self.assertRaises(RecoveryError):
+                    program.extract(self.root, 1, 1, False)
+                self.assertFalse(folder.exists())
 
     def test_short_gap_interpolation(self):
         from dvd_remux.playback import FRAME,prepare

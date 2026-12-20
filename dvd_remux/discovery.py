@@ -57,6 +57,15 @@ def collection_files(root):
                 yield path
 
 
+def file_identity(path):
+    st = path.lstat()
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def snapshot(paths):
+    return {p: file_identity(p) for p in paths}
+
+
 class Collection:
     """Freeze membership as well as file identities across audit and publication."""
 
@@ -74,8 +83,7 @@ class Collection:
         for folder in folders:
             for p in collection_files(folder):
                 if p.suffix.lower() in (".vob", ".ifo", ".bup"):
-                    st = p.stat()
-                    found[p] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+                    found[p] = file_identity(p)
         return found
 
     def check(self):

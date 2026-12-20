@@ -11,6 +11,13 @@
 
 ### Corrections
 
+- Publish organized files without replacing concurrent additions. Keep
+  unexpected files during rollback and warn when cleanup is incomplete.
+- Reject interleaved units with unknown or inconsistent angle identities.
+- Use the audited index for program selection and recheck program and
+  reconstruction inputs before publishing files.
+- Include organized copies and destination conflicts in dry runs. Show
+  the selected copy size after shared manager choices.
 - Check the full decoder log so earlier media damage cannot hide a later
   fatal scan error during recovery.
 - Block reorganization consistently when a loose manager menu and a

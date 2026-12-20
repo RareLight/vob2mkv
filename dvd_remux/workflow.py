@@ -11,6 +11,7 @@ from .discovery import discover, digest
 from .evidence import write_json
 from .findings import decide
 from .fixity import write_manifest
+from .organization import copy_size
 from .remux import jobs_for, preflight, remux, staging, validate_media_job
 from .summary import console_messages
 from .verification import inventory, verify
@@ -100,7 +101,15 @@ def plan_archive(original, current, result, planned, args, beside_sources, notes
     # damage adds one database entry per range at each processing stage.
     scratch = Path(tempfile.gettempdir())
     estimate = sum(p.stat().st_size for p in paths) // 50
-    preflight(destinations, args.dry_run, scratch=[(scratch, estimate)])
+    costs = {}
+    checks = destinations
+    if planned:
+        # Projected copies are still to be written. During execution they
+        # already occupy space and must not be charged a second time.
+        organized = root / "organized"
+        costs[organized] = copy_size(root, result.plan)
+        checks = [(organized, []), *destinations]
+    preflight(checks, args.dry_run, costs, [(scratch, estimate)])
     before = len(notes)
     prepared = []
     for dest, group in jobs:
@@ -111,8 +120,9 @@ def plan_archive(original, current, result, planned, args, beside_sources, notes
             raise RecoveryError(f"{dest}: {exc}") from exc
     ranges = sum(len(f["ranges"]) for t in titles for f in t.sectors)
     if ranges:
-        sizes = {output.with_suffix(".report.json"): ranges * 512} if args.report else {}
-        preflight(destinations, args.dry_run, sizes, [(scratch, estimate + ranges * 320)])
+        if args.report:
+            costs[output.with_suffix(".report.json")] = ranges * 512
+        preflight(checks, args.dry_run, costs, [(scratch, estimate + ranges * 320)])
     warn(notes[before:], args.strict)
     return ArchivePlan(paths, excluded, titles, tuple(prepared), destinations, estimate + ranges * 320)
 

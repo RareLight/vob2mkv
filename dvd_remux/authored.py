@@ -41,6 +41,13 @@ def pgc(data, limit):
 
 
 def parse(data, limit):
+    try:
+        return _parse(data, limit)
+    except (IndexError, struct.error) as exc:
+        raise ValueError("truncated DVD program tables") from exc
+
+
+def _parse(data, limit):
     require(data.startswith(b"DVDVIDEO-VTS") and len(data) >= SECTOR)
     raw, n = table(data, 204)
     offsets = [u32(raw, 12+i*8) for i in range(n)] + [len(raw)]
@@ -72,10 +79,7 @@ def parse(data, limit):
 
 def load_index(path, limit):
     require(path.stat().st_size <= 32*1024**2)
-    try:
-        return parse(path.read_bytes(), limit)
-    except (IndexError, struct.error) as exc:
-        raise ValueError("truncated DVD program tables") from exc
+    return parse(path.read_bytes(), limit)
 
 
 def languages(chain, attrs, tracks):

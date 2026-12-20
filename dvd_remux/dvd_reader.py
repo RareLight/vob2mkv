@@ -21,13 +21,18 @@ def u32(data, offset):
     return struct.unpack_from(">I", data, offset)[0]
 
 
-def read_maps(path, prefix):
-    # DVDVIDEO-VTS, VTSM/VTS_C_ADT and VTSM/VTS_VOBU_ADMAP.
+def read_vts(path):
     if path.stat().st_size > 32 * 1024**2:
         raise ValueError("oversized IFO")
     data = path.read_bytes()
     if not data.startswith(b"DVDVIDEO-VTS") or len(data) < SECTOR:
         raise ValueError("bad VTS header")
+    return data
+
+
+def read_maps(path, prefix):
+    # DVDVIDEO-VTS, VTSM/VTS_C_ADT and VTSM/VTS_VOBU_ADMAP.
+    data = read_vts(path)
     maps = [entry for menu in (True, False)
             if (entry := address_map(data, prefix, menu)) is not None]
     return maps, hashlib.sha256(data).digest()

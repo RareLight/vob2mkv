@@ -11,11 +11,11 @@ from .workflow import execute_archive, plan_archive, projection, warn
 from .evidence import spool
 
 from .analysis import media, RecoveryError
-from .discovery import Collection
+from .discovery import Collection, snapshot
 from .fixity import check_manifest
 from .diagnostics import decode, describe_errors
 from .indexes import audit
-from .organization import CopyAction, build_plan, publish, selected_audit, validate_paths
+from .organization import CopyAction, build_plan, copy_size, publish, selected_audit, validate_paths
 from .remux import destination, preflight, staging
 from .summary import decode_totals, heading, organization, remux_summary, row
 
@@ -44,6 +44,7 @@ def organize(root, plan, original=None):
     if os.path.lexists(dest):
         print(f"{dest} already exists. No files copied.")
         return None
+    print(f"Selected organized copies: {copy_size(root, plan):,} bytes before reserve.")
     if not confirm_organization(dest, len(plan)):
         return None
     return publish(root, plan, original or Collection(root))
@@ -80,11 +81,6 @@ def describe(titles, root, planned):
             details = " ".join(str(s[k]) for k in ("width", "height", "sample_aspect_ratio",
                                "sample_rate", "channel_layout") if k in s)
             print(f"  {s.get('id', '?')} {s['codec_type']} {s['codec_name']} {details}")
-
-
-def snapshot(paths):
-    return [(st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
-            for st in (p.stat() for p in paths)]
 
 
 def interrupt(signum, frame):

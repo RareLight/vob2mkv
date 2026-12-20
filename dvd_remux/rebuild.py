@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 from .analysis import RecoveryError
-from .discovery import digest
+from .discovery import digest, snapshot
 from .fixity import write_manifest
 from .remux import staging, preflight
 from .sectors import SIZE, parse
@@ -112,7 +112,10 @@ def main():
     paths = [p.resolve(strict=True) for p in [args.base, *args.donors]]
     if any(p.suffix.lower() != ".vob" or not p.is_file() for p in paths):
         raise RecoveryError("Expected local VOB files")
+    original = snapshot(paths)
     result = compare(paths)
+    if snapshot(paths) != original:
+        raise RecoveryError("Source changed during comparison")
     print(json.dumps(result, indent=2))
     sectors = count(result["repaired_sectors"], "sector")
     unresolved = result["unresolved_sectors"]
@@ -130,6 +133,8 @@ def main():
         return
     if folder.is_symlink():
         raise RecoveryError("Refusing a linked destination")
+    if snapshot(paths) != original:
+        raise RecoveryError("Source changed since comparison")
     folder.mkdir(exist_ok=True)
     report, manifest = dst.with_suffix(".report.json"), dst.with_suffix(".sha256")
     jobs = [(p, []) for p in (dst, report, manifest)]
@@ -142,6 +147,8 @@ def main():
         sidecar.write_text(json.dumps(result, indent=2) + "\n")
         write_manifest(receipt, manifest, dict(zip(paths, result["source_hashes"])),
                        [(output, dst), (sidecar, report)])
+        if snapshot(paths) != original:
+            raise RecoveryError("Source changed during reconstruction")
     print(f"Created {dst}")
     heading(f"replaced {sectors} in a verified copy, {unresolved:,} unresolved. "
           "Originals unchanged.")

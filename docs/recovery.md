@@ -232,11 +232,16 @@ python3 -m dvd_remux.program "/path/to/Disc 1" --pgc 1 --angle 2
 ```
 
 Program chains and angles start at 1. The extraction writes selected sectors
-in program order, a ledger and a manifest in a new hidden directory. The last command remuxes
-the extracted VOB. Allow space for both files. This mode follows explicit
-cell sequences and checked interleaved VOB and cell IDs. It does not execute
-DVD menu logic. Random playback, cell commands, stills and uncertain
-interleaving are rejected. The selected VOB has no newly authored IFO.
+in program order, a ledger and a manifest in a new hidden directory. The last
+command remuxes the extracted VOB. Allow space for both files.
+
+The program chain and sector map come from the same audited index. Within an
+interleaved angle block, each navigation unit examined must identify a unique
+cell in that block and fit its sector range. An unexplained ID stops preview
+and extraction. The tool rechecks the DVD inventory before publishing.
+It does not execute DVD menu logic. Random playback, cell commands, stills
+and uncertain interleaving are rejected. The selected VOB has no newly
+authored IFO.
 
 This is a limited selection tool. Real multi-angle and branching material
 needs manual review. See the [program chain layout](https://dvd.sourceforge.net/dvdinfo/pgc.html)
@@ -261,8 +266,9 @@ A surviving partial sector in any copy can veto a replacement if its
 prefix disagrees. The ledger lists donor indices in command order, starting
 with the base at zero. It reports the proposed size in `output_bytes` and
 bytes added beyond the base in `extension_bytes`.
-If a missing tail cannot be filled safely the operation stops. After a
-`yes` response the tool repeats the comparison and verifies a copy inside
+If a missing tail cannot be filled safely the operation stops. The tool
+checks the base and donor files for changes across comparison, confirmation
+and publication. After a `yes` response it repeats the comparison and verifies a copy inside
 `.reconstructed` beside the base. Review the ledger, then assemble a separate
 working folder with the reconstructed part and its unchanged siblings.
 Automatic recursion skips hidden derivatives. No tool can restore bytes

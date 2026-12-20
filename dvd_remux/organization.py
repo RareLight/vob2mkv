@@ -1,11 +1,13 @@
 """Select, validate and publish one complete, explicitly approved copy set."""
 from dataclasses import dataclass, replace
+import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 from .analysis import RecoveryError
-from .discovery import Collection, digest
+from .discovery import Collection, digest, file_identity
 
 
 @dataclass(frozen=True)
@@ -99,14 +101,44 @@ def update_coverage(coverage, plan):
                            for dest, (p, sha) in plan.items()])
 
 
+def rollback(dest, files, directories):
+    """Never move a whole published subtree back into temporary storage."""
+    incomplete = False
+    for path, identity in files.items():
+        try:
+            if file_identity(path) == identity:
+                path.unlink()
+            else:
+                incomplete = True
+        except FileNotFoundError:
+            pass
+        except OSError:
+            incomplete = True
+    for folder, identity in reversed(directories.items()):
+        try:
+            if os.path.samestat(folder.lstat(), identity):
+                folder.rmdir()  # Only empty directories we created.
+            else:
+                incomplete = True
+        except FileNotFoundError:
+            pass
+        except OSError:
+            incomplete = True
+    if incomplete:
+        print(f"Warning: cleanup incomplete. Inspect remaining files in {dest}", file=sys.stderr)
+
+
+def copy_size(root, plan):
+    return sum((root / source).stat().st_size for source, _ in plan.values())
+
+
 def publish(root, plan, original):
     dest = root / "organized"
     original.check()
     if {root/source for source, _ in plan.values()} != set(original.files):
         raise RecoveryError("Organization would omit source DVD files")
     from .remux import preflight
-    size = sum((root / source).stat().st_size for source, _ in plan.values())
-    preflight([(dest, [])], False, {dest: size})
+    preflight([(dest, [])], False, {dest: copy_size(root, plan)})
     with tempfile.TemporaryDirectory(dir=root, prefix=".dvd-copy-") as tmp:
         for name, (rel, expected) in plan.items():
             target = Path(tmp) / name
@@ -115,22 +147,28 @@ def publish(root, plan, original):
             if digest(target, False) != expected:
                 raise RecoveryError(f"{rel}: SHA-256 mismatch during copy")
         original.check()
-        # Reserve a new directory exclusively and roll back interrupted publication.
-        dest.mkdir(mode=0o700)
-        published = []
+        # Reserve each directory and link each verified file without replacing
+        # anything another writer created after the initial preflight.
+        directories, published = {}, {}
         try:
-            for path in Path(tmp).iterdir():
-                output = dest / path.name
-                path.rename(output)
-                published.append((output, path))
+            for name in plan:
+                for parent in reversed(name.parents):
+                    folder = dest / parent
+                    if folder not in directories:
+                        folder.mkdir(mode=0o700 if folder == dest else 0o777)
+                        directories[folder] = folder.lstat()
+                    elif not os.path.samestat(folder.lstat(), directories[folder]):
+                        raise RecoveryError(f"Organized directory changed: {folder}")
+                staged, output = Path(tmp) / name, dest / name
+                identity = file_identity(staged)
+                os.link(staged, output)
+                published[output] = identity
             actual = Collection(dest, include_preserved=True)
-            if set(actual.files) != {dest / target for target in plan}:
+            if actual.files != published:
                 raise RecoveryError("Unexpected files in organized collection")
             original.check()
         except BaseException:
-            for output, path in reversed(published):
-                output.rename(path)
-            dest.rmdir()
+            rollback(dest, published, directories)
             raise
     print(f"Created {dest} with {len(plan)} verified files")
     return dest

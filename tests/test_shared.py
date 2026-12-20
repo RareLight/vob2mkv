@@ -92,6 +92,14 @@ class SharedManagerTests(unittest.TestCase):
         self.assertTrue(coverage["verified"])
         check_manifest(self.root/"output.sha256")
 
+    def test_copy_estimate_tracks_shared_manager_choice(self):
+        original = sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file())
+        manager_bytes = sum(p.stat().st_size for p in self.root.glob("VIDEO_TS.*"))
+        for answer, size in (("n", original), ("y", original + manager_bytes)):
+            log = self.run_cli(answer=answer+"\nn\n")
+            self.assertIn(f"Selected organized copies: {size:,} bytes", log)
+            self.assertFalse(self.dest.exists())
+
     def test_decline_preserves_parent(self):
         self.run_cli("--report", answer="\ny\n")
         self.assertTrue((self.dest/"VIDEO_TS.IFO").exists())
