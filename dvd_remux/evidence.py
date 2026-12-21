@@ -221,7 +221,7 @@ def read_history(report, expected, src, sha):
                     exact = output
                     identified += 1
             if expected and reader.sha.hexdigest() != expected:
-                raise ValueError("collection report checksum mismatch")
+                raise ValueError(f"report checksum mismatch: {report.name}")
     except ijson.JSONError as exc:
         raise ValueError("invalid JSON in prior report") from exc
     if not matches:

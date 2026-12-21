@@ -176,29 +176,36 @@ def run(argv):
         current = original
         result = audit(root, original.files)
         original.check()
-        result = choose_sharing(result, args.dry_run)
+        # Shared managers always have uncertain ownership. Resolve strict
+        # audit failures before asking for any optional copy decisions.
+        if not (args.strict and (result.warnings or result.blockers)):
+            result = choose_sharing(result, args.dry_run)
         print(f"Index audit: {result.status}", flush=True)
-        notes = list(result.warnings)
+        notes = result.warnings + result.blockers
+        if args.strict:
+            warn(notes, args.strict)
         planned = {}
-        if result.status == "misplaced" and not args.dry_run:
-            for issue in result.issues + result.warnings:
-                print(issue)
-            corrected = organize(root, result.plan, original)
-            if not corrected:
-                print("Stopped before remuxing misplaced files.")
-                heading("stopped, no files written")
-                organization(result, corrected)
-                return 0
-            root = corrected
-            current = Collection(root, include_preserved=True)
-            if set(current.files) != {root / target for target in result.plan}:
-                raise RecoveryError("Unexpected files in organized collection")
-            result.organization["verified"] = True
-        elif result.status in ("misplaced", "unresolved", "inferred"):
-            notes.extend(result.issues)
-            if result.status == "misplaced":
+        if result.status == "misplaced":
+            for issue in result.issues:
+                if issue not in notes:
+                    print(issue)
+            if args.dry_run:
                 print("Previewing the proposed organization using original files.")
                 planned = projection(root, result)
+            else:
+                for warning in notes:
+                    print(warning)
+                corrected = organize(root, result.plan, original)
+                if not corrected:
+                    print("Stopped before remuxing misplaced files.")
+                    heading("stopped, no files written")
+                    organization(result, corrected)
+                    return 0
+                root = corrected
+                current = Collection(root, include_preserved=True)
+                if set(current.files) != {root / target for target in result.plan}:
+                    raise RecoveryError("Unexpected files in organized collection")
+                result.organization["verified"] = True
         plan = plan_archive(original, current, result, planned, args, name == args.output.name, notes)
         describe(plan.titles, root, planned)
         results = None

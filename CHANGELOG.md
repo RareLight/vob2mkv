@@ -11,6 +11,14 @@
 
 ### Corrections
 
+- Stop recovery when a media probe is interrupted or fails for an unknown
+  or operational reason. Preserve recognition of MPEG fragments.
+- Check FLAC frame timestamps against elapsed samples so temporary drift
+  cannot pass by returning to the expected end time.
+- Exclude prior playback history when a sibling manifest fails to verify
+  the MKV and report. Preserve local edits and warn.
+- Allow exact copy proposals in strict previews. Stop strict runs before
+  copying when index matches are inferred or shared ownership is uncertain.
 - Publish organized files without replacing concurrent additions. Keep
   unexpected files during rollback and warn when cleanup is incomplete.
 - Reject interleaved units with unknown or inconsistent angle identities.

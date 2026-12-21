@@ -58,6 +58,26 @@ class Stability(unittest.TestCase):
     def report(self, name="output"):
         return json.loads((self.root / (name+".report.json")).read_text())
 
+    def test_interrupted_probe_cannot_skip_playable_footage(self):
+        second = self.root / "2.vob"
+        second.write_bytes(bytes(131072) + self.video)
+        self.assertIn("Title 2", self.run_app("--recover", "--dry-run"))
+        run = subprocess.run
+
+        def interrupt_probe(cmd, **kwargs):
+            if cmd[0] == "ffprobe" and cmd[-1] == "concat:" + str(second.resolve()):
+                return subprocess.CompletedProcess(cmd, -9, b"", b"")
+            return run(cmd, **kwargs)
+
+        for name, options in (("normal", []), ("forced", ["--force"])):
+            errors = StringIO()
+            with self.subTest(options=options), patch("subprocess.run", interrupt_probe), \
+                    redirect_stdout(StringIO()), redirect_stderr(errors):
+                args = [str(self.root), name + ".mkv", "--recover", "--report", *options]
+                self.assertEqual(cli.main(args), 1)
+                self.assertRegex(errors.getvalue(), r"ffprobe.*2\.vob.*-9")
+                self.assertFalse(list(self.root.glob(name + ".*")))
+
     def test_dts_only_run_keeps_pristine_presentation(self):
         self.src.write_bytes(self.clock_video)
         self.run_app(".", "clean.mkv")

@@ -68,6 +68,15 @@ class SharedManagerTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout+proc.stderr)
         return proc.stdout+proc.stderr
 
+    def test_strict_shared_ownership_warning_precedes_copy(self):
+        for options in (["--dry-run"], []):
+            result = subprocess.run([sys.executable, str(CLI), str(self.root), "--strict", *options],
+                                    input="y\ny\n", capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("original ownership", result.stderr)
+            self.assertNotIn("Reorganize files?", result.stdout)
+            self.assertFalse(self.dest.exists())
+
     def test_optional_copy_and_hashes(self):
         log = self.run_cli("--dry-run")
         self.assertIn("Shared manager", log)

@@ -22,7 +22,7 @@ def write_manifest(staged, destination, sources, products, required=()):
             out.write(f"{sha}  {rel}\n")
 
 
-def split_report_digest(manifest, src, sha, report):
+def report_digest(manifest, src, sha, report):
     """Look up two known names only. Never open paths supplied by the manifest."""
     name = str(src.relative_to(manifest.parent))
     entries = {name: [], report.name: []}
@@ -30,13 +30,13 @@ def split_report_digest(manifest, src, sha, report):
         for line in fp:
             match = re.fullmatch(r"([a-fA-F0-9]{64}) [ *](.+)", line.rstrip("\r\n"))
             if not match or Path(match[2]).is_absolute():
-                raise ValueError("invalid collection manifest")
+                raise ValueError(f"invalid manifest: {manifest.name}")
             if match[2] in entries:
                 entries[match[2]].append(match[1].lower())
     if not entries[name]:
         return None
     if entries[name] != [sha] or len(entries[report.name]) > 1:
-        raise ValueError("conflicting collection manifest")
+        raise ValueError(f"conflicting manifest: {manifest.name}")
     return next(iter(entries[report.name]), "")
 
 

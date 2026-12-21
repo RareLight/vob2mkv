@@ -123,15 +123,16 @@ def encode_audio(src, dst, bits, rate, channels, layout, first):
     return sound
 
 
-def verify_playback(src, dst, sound, bits, rate, channels, layout, times, lengths, probe):
+def verify_playback(src, dst, sound, bits, rate, channels, layout, times, lengths):
     fmt = f"s{bits}le"
     ms = rate//1000
     output_audio = json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","a:0",
                              "-show_streams","-of","json",str(dst)]))["streams"][0]
     if (output_audio.get("codec_name") != "flac" or int(output_audio.get("bits_per_raw_sample", 0)) != bits
             or output_audio["channels"] != channels or int(output_audio["sample_rate"]) != rate
+            or output_audio.get("time_base") != "1/1000"
             or (channels > 2 and output_audio.get("channel_layout") != layout)):
-        raise RecoveryError("Audio channel layout or sample rate changed")
+        raise RecoveryError("Audio channel layout, sample rate or time base changed")
     if video_hash(src) != video_hash(dst):
         raise RecoveryError("Playback video payload or timestamps changed")
     if subtitle_hash(src) != subtitle_hash(dst):
@@ -147,13 +148,22 @@ def verify_playback(src, dst, sound, bits, rate, channels, layout, times, length
                                              "-c:a", f"pcm_{fmt}", "-f", "hash", "-"), timeout=7200)
     if decoded.strip() != b"SHA256=" + digest.hexdigest().encode():
         raise RecoveryError("FLAC samples changed during encoding")
-    now = times[0] // ms
-    for line in subprocess.check_output(probe + [str(dst)], text=True).splitlines():
-        start, length = map(int, line.split(","))
-        if abs(start - now) > 1:
+    # Matroska rounds timestamps to milliseconds. Count actual FLAC samples
+    # independently of those timestamps so rounding cannot accumulate as drift.
+    frames = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+        "frame=pts,nb_samples", "-of", "csv=p=0", str(dst)], text=True, timeout=7200)
+    expected = previous_end = times[0]
+    for line in frames.splitlines():
+        pts, samples = map(int, line.split(","))
+        start = pts * ms
+        if samples <= 0 or abs(start - expected) > ms or abs(start - previous_end) > ms:
             raise RecoveryError("Playback audio timing mismatch")
-        now = start + length
-    if abs(now * ms - times[-1] - lengths[times[-1]]) > 2*ms:
+        previous_end = start + samples
+        expected += samples
+    if expected - times[0] != count or not count:
+        raise RecoveryError("Incomplete playback audio timing scan")
+    if abs(previous_end - times[-1] - lengths[times[-1]]) > 2*ms:
         raise RecoveryError("Playback audio duration changed")
     return count, digest.hexdigest()
 
@@ -197,7 +207,7 @@ def convert(src, dst, bits):
                                  overlaps if codec.startswith("pcm") else None, edits)
     sound = encode_audio(src, dst, bits, rate, channels, layout, times[0])
     sample_count, pcm_sha = verify_playback(src, dst, sound, bits, rate, channels,
-                                            layout, times, lengths, probe)
+                                            layout, times, lengths)
     origin = origin_ms(info)
     for intervals in (bridges, overlaps, mutes):
         for item in intervals:
